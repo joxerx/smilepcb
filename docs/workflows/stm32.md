@@ -1,11 +1,9 @@
 # Installed STM32 KLE → PCB → QMK workflow
 
-The canonical assembly and routing order, including demonstrated evidence and pending integration, is documented in [routing-order.md](routing-order.md).
-
-The development pipeline is available through the installed `smilepcb build`
-command and local MCP. It awaits fresh native qualification after the current
-routing and packaging changes. The [published0.2.0rc1 measurements](../qualification/0.2.0rc1.json)
-cover the earlier `fc08beec` runtime only; they do not qualify this version.
+Use `smilepcb build` or the local MCP tool `generate_keyboard`. The
+[ordered routing guide](../reference-style-routing.md) explains the matrix
+and controller geometry. The [1.0.0 report](../qualification/1.0.0.json)
+covers the ANSI61 and Compact68 RGB fixtures.
 
 ## External tools
 
@@ -92,15 +90,20 @@ for name in ('layout.kle.json', 'keyboard.json'):
 PY
 smilepcb build --kle layout.kle.json --config keyboard.json --tools tools.json \
   --controller-source sources/le-chiffre --output build/keyboard \
-  --process-profile fr4-2l-1oz-0p5-0p2 --routing-quality turns \
-  --completion-budget-s 3600 --placement-attempts 8
+  --matrix-style ordered --coherent-via-banks \
+  --unified-controller-plan --component-corridors \
+  --placement-attempts 4 --placement-budget-s 600 \
+  --completion-budget-s 600 --routing-quality legacy \
+  --process-profile fr4-2l-1oz-0p5-0p2 --usb-max-length-mm none
 ```
 
 Use `compact68` or `st40-grid48` when copying the other examples. Keep the ST40
 [SOURCES notice](../../smilepcb/stm32/inputs/st40-grid48/SOURCES.md) with redistributed
-fixture inputs. It selects48 individual1u positions, omits the optional
- overlapping2u position and disables RGB; generated hardware uses this product's
-own recipes and is not the original solder-MX ST40 PCB.
+fixture inputs. ST40 selects 48 individual 1u positions, omits the optional
+overlapping 2u position and disables RGB. The generated board uses SmilePCB
+hardware. The example command above reproduces the RGB profile on ANSI61
+and Compact68. The USB length cap is disabled for this profile. Omit
+`--usb-max-length-mm none` for the default 20 mm limit.
 
 Output must be new and outside the installation/controller-source directory.
 All projects, intermediate attempts, checks, firmware, native configuration and
@@ -108,22 +111,19 @@ cache files remain below it. The command is independent of repository location
 and current working directory. Existing source recipe commands are compatibility
 shims to these package-owned stages; they contain no second routing engine.
 
-The profile requires0.15mm minimum track/clearance,0.2mm copper-to-edge clearance
-and0.5/0.2mm vias with0.15mm radial annulus. These are explicit process assumptions,
-not fabricator certification. `legacy-0p6-0p3` remains an explicit alternative.
-The default installed quality policy is `turns`; `legacy` selects the older path
-cost. Costs never waive native physical checks.
+The tested process uses 0.15 mm minimum trace width and clearance, 0.2 mm
+edge clearance and 0.5/0.2 mm vias with 0.15 mm radial annulus. Check those
+assumptions with your fabricator. `legacy-0p6-0p3` remains available as a
+different process profile. The default routing cost is `turns`. Selecting
+`legacy` changes the path cost while retaining physical checks.
 
 ## Routing and acceptance
 
-The ordinary installed command extracts/normalizes the pinned core, applies the
-selected process profile, and searches at most eight poses. Each native pose has
-the existing220s preparation and240s worker caps. GPIO allocation, checked source
-interfaces, local prerequisites, opposite-face key fields and capacity-aware
-collectors construct the **complete physical matrix before composition**.
-A short outlet or incomplete matrix rejects the pose. Rows have horizontal trunks;
-columns have vertical/45-degree trunks on the opposite preferred face. Native
-inline layer bridges remain possible. Feeders have a separate geometry role.
+The coordinator normalizes the pinned controller, chooses an orientation,
+assigns GPIOs, checks USB and builds the matrix before adding RGB and power.
+The example allows four placement attempts with a 600-second placement
+budget each. Standard defaults allow eight attempts at 220 seconds each.
+A failed attempt can reject a pose when a controller pin has no exit.
 
 Every numbered matrix terminal and MCU alias is mandatory. Cleanup and native
 connectivity precede the fixed receipt. Composition can rebind only declared
@@ -131,20 +131,22 @@ schematic paths and exported net labels; recorded copper/terminal geometry is
 fixed and checked again. RGB, power, ground and bounded recovery consume that
 same contract. A matrix-only result is not a finished board.
 
-The final gate requires native ERC/DRC, schematic parity, native unconnected0,
-independent pad-group gaps 0, two copper layers and clean matching QMK. Only then
-is the top-level `result.json` written with `complete:true` and
-`fresh_from_kle:true`. Failed runs retain intermediate diagnostics and
-`failure.json`. The accepted KiCad project and firmware/check receipts are under
-`finished/`. These software checks do not qualify fabricated hardware.
+The final gate requires native ERC, DRC, schematic parity, zero unconnected
+items, independent pad connectivity, two copper layers and clean matching
+QMK. For ordered coherent banks the optional last pass works on a copy
+of that checked project. It can replace generated controller accesses,
+move local returns and reconnect eligible test signals. The new handoff
+and saved copper must pass verification again. A rejected candidate keeps
+the previous project. Inspect `bank_reflow` in the top-level `result.json`.
 
-The completion option bounds completion only. Other stage deadlines remain:
-extract90s, normalize90s, compose240s and native routing1800s; completion has its
-existing180s outer supervision reserve. Freerouting retains its512MiB heap/two-CPU
-limits and QMK uses two compiler jobs. Run one heavy workflow at a time.
-Native process RSS can exceed the Java heap. Routing is bounded and heuristic;
-no universal completion, identical geometry, optimality or appearance guarantee
-is implied.
+A successful run records `complete: true` and `fresh_from_kle: true`.
+Find the accepted board in `finished/project/`, firmware in
+`finished/firmware/` and final bank evidence, when applied, in
+`finished/bank-reflow/`. Failed runs retain diagnostics and `failure.json`.
+
+The completion budget covers the final stages only. Freerouting runs with
+a 512 MiB heap and two CPUs. QMK uses two compiler jobs. Native processes
+require additional memory. Search results can vary with available time.
 
 ## Rule scope
 

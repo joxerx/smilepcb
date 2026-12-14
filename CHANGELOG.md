@@ -2,6 +2,20 @@
 
 Changes are recorded here and on the GitHub Releases page.
 
+## 1.0.0 — 2026-12-14
+
+- Add ordered matrices to the CLI and local MCP tool. Standard geometry
+  remains the default.
+- Group STM32 column escapes into parallel lanes with common 45 degree
+  turns. Reconnect field branches and check the opposite bank after reflow.
+- Try the row side first on eligible wide RGB layouts and allow obstructed
+  branches to return to the original layer before the last turn.
+- Check candidate ownership, connectivity and native rules before replacing
+  a finished board. Report acceptance or fallback in `bank_reflow`.
+- Support 3u MX keys with the matching pinned marbastlib stabilizer.
+- Include [fresh ANSI61 and Compact68 RGB results](docs/qualification/1.0.0.json)
+  with saved-board checks, matching QMK builds and copper comparisons.
+
 ## 0.3.0 — 2026-11-09
 
 - Package the complete KLE-to-STM32 coordinator, native stage workers and input

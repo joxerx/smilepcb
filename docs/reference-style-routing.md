@@ -1,63 +1,71 @@
-# Reference-style routing
+# Ordered routing in SmilePCB 1.0.0
 
-The 0.3.0 profile is selected with `--unified-controller-plan`,
-`--component-corridors`, `--coherent-via-banks` and `--routing-quality turns`.
-The README records the complete tested build command and budgets.
-These options are explicit rather than silently changing the older defaults.
+Use the [tested CLI command](../README.md#build-from-kle) or the
+[corresponding MCP job](workflows/cli-mcp.md#fresh-stm32-generation).
+The standard matrix remains the default. The ordered geometry and path
+cost options are independent. The two examples use `--matrix-style ordered`
+and `--routing-quality legacy` together.
 
-## Geometry and ordering
+## Controller placement and matrix
 
-Rows use long horizontal trunks; the column field uses vertical and 45-degree
-segments on the other copper face. The profile follows the actual controller
-face and available geometry, rather than requiring all keyboards to use one
-fixed front/back assignment. Controller feeders may cross the field through
-checked layer transitions and shared corridors.
+On a wide ordered RGB matrix with row taps on a single side, the coherent
+bank search tries that side first. Lateral feeders can then run alongside
+the row trunks. The actual pad graph determines the copper faces.
+The search can still try another controller pose.
 
-The controller module is prepared once, placed against actual native pad/hole,
-courtyard and board-edge geometry, and checked for local power/reset/boot
-closure. USB is prepared before matrix completion. Matrix functions receive
-physical source heads, a consistent GPIO/model mapping and grouped approaches.
-Later completion must preserve the qualified matrix field and required source
-geometry while joining RGB, power and returns.
+The router checks the local core, USB and escape space before committing
+the matrix. Row trunks follow horizontal corridors. Column trunks prefer
+vertical runs and 45 degree diagonals on the opposite face. Controller
+feeders can run horizontally to collect several columns. Through vias
+provide short bridges where the preferred layer is obstructed.
 
-Parallel lanes may turn together; minimum bend count alone does not define
-quality. The implementation uses geometric cost, physical corridor capacity,
-preferred matrix faces and native collision/contact checks. It contains no
-per-layout manual route coordinates for the qualified inputs.
+## What changes during the last pass
 
-## Search and proof budgets
+The build first checks a complete board with RGB, power, ground and
+firmware. With `--coherent-via-banks` and `--matrix-style ordered` enabled,
+the final pass looks for an eligible fragmented group of adjacent MCU pins.
+It works on a copy of the checked project.
 
-Local recovery shares one absolute deadline between route search and fresh
-connectivity proof. Search leaves a proof reserve; reaching a search cutoff
-never counts as a successful connection. Physical pad roles and geometry
-determine restoration order, while native IDs bind the evidence. Rejected
-changes must roll back, and global contact/connectivity checks still apply.
+1. Trace the existing accesses from the package to field terminals.
+   Retain the matrix trunks, USB and opposite bank.
+2. Use package pitch, switch spacing, available space and process clearance
+   to propose a shared corridor. Offset the 45 degree corners so the lanes
+   keep their spacing measured perpendicular to each leg.
+3. Reconnect outward and steep branches first. If a via cannot land by the
+   terminal, try returning to the original layer along the vertical leg.
+   Eligible local ground returns and test signals can move.
+4. Verify generated copper ownership, retained geometry, controller
+   interfaces, pad connectivity, GPIOs, key and LED centres, and USB lengths.
+   Require clean saved-board ERC, DRC and schematic parity before promotion.
 
-## USB and layer transitions
+An accepted candidate records `bank_reflow.accepted: true` in
+`result.json`. Its input is saved at `finished/bank-reflow/before.kicad_pcb`.
+For a rejected candidate, inspect `bank_reflow.reason`. A successful build
+can retain the previous checked board when the optional pass fails or runs
+out of time. The final project always lives in `finished/project/` on success.
 
-General matrix/RGB/power routing may use through vias on the two copper layers.
-The current USB recipe is intentionally narrower: both conductors remain on
-the controller face without vias. Search, balancing and verification use that
-same recipe. Setting `--usb-max-length-mm none` removes only the absolute
-geometric length cap; it does not remove pair-skew or native clearance checks.
-No USB impedance, return-current or hardware qualification is inferred from
-these software tests.
+## Reading the comparison
 
-## Qualification and limits
+![Before and after the lateral bank pass](qualification/1.0.0-bundles.png)
 
-Release evidence reports complete raw-KLE builds, including rejected automatic
-placements, rather than manually chosen successful checkpoints. Check final
-ERC/DRC/parity, saved-board connectivity, preserved key/LED centres and matching
-clean firmware receipts. A locally accepted placement is not a completed PCB.
+Both views use front coordinates and hide fills. The comparison isolates
+the matrix on the MCU face within each run. The dashed cut is 20 mm to the
+right of the controller centre. Counts measure adjacent runs that remain
+connected to the controller on that face. A vertical cut through staggered
+corners can intersect different orientations. For that reason the
+[report](qualification/1.0.0.json) also measures normal pitch on the
+individual legs of the shared turn.
 
-The [0.3.0 report](qualification/0.3.0.json) records one fresh complete build
-for each of ANSI61 and Compact68 with RGB, two copper layers and the pinned
-toolchain. Both retain the matrix field through final cleanup and pass the
-same native rule profile and independent saved-board checks.
-Arbitrary layouts, dense 40% fixed-outline controller placement and ANSI104 RGB
-are outside that qualification scope. Exact geometry and timing can vary with
-search deadlines and native IDs; repeated success is not universal proof.
+## USB and verification scope
 
-The routing ideas are informed by the public designs and tools linked in
-[Sources](sources.md). Reference appearance is an engineering goal, not a claim
-that every generated local jog, via or MCU approach matches a hand-routed board.
+Both USB conductors stay on the controller face without vias.
+`--usb-max-length-mm none` disables the absolute length cap for this profile.
+The default is 20 mm. Clearance, pair skew and connectivity remain checked.
+The software does not establish impedance or hardware performance.
+
+The two reported builds start from packaged KLE inputs with no manual
+placement overrides. The [rule scope](workflows/stm32.md#rule-scope) lists
+five ignored categories. Dense 40% and ANSI104 RGB layouts have no 1.0.0
+qualification. Available search time and native object ordering can affect
+the outcome. See [0.3.0 measurements](qualification/0.3.0.json) for the
+earlier profile.

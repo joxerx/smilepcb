@@ -9,29 +9,30 @@ SmilePCB automates placement, GPIO assignment, two-layer routing and native
 checks for STM32F072CBT6 keyboards with a USB-C daughterboard connection,
 MX hot-swap switches and optional SK6812MINI-E per-key RGB.
 
-Version 0.3.0 adds a complete installed KLE build workflow and an opt-in routing
-profile with straight row trunks, vertical/45-degree columns on the opposite
-copper face, and grouped controller approaches. See the
-[routing guide](docs/reference-style-routing.md) for the profile and limits.
+Version 1.0.0 adds an **ordered matrix** profile. It groups adjacent STM32
+column pins into parallel lanes that turn together and branch out toward
+the switches. The router measures the available space, keeps the opposite
+bank intact and checks connectivity again after the change. The standard
+profile remains the default. See the [routing guide](docs/reference-style-routing.md).
 
-[0.3.0 qualification](docs/qualification/0.3.0.json) records fresh ANSI61 and
-Compact68 RGB builds: ERC/DRC, schematic parity, physical pad-group gaps and
-warnings are zero under the documented rule profile; matching QMK builds cleanly.
-The matrix field is preserved through completion.
+![Right-side STM32 bundle on both RGB examples before and after the final pass](docs/qualification/1.0.0-bundles.png)
 
-| Fresh full build | Wall time | Sampled aggregate peak RSS |
-| --- | ---: | ---: |
-| ANSI61 RGB | 17 min 54 s | 1.23 GB |
-| Compact68 RGB | 18 min 50 s | 1.42 GB |
+### Two builds from KLE
 
-Each measurement includes rejected automatic placements, routing, cleanup and
-QMK. One-second memory sampling may miss shorter peaks. These are two fixture
-results, not a completion guarantee or a controlled speed comparison with
-0.2.0rc1. Software checks do not establish fabricated-hardware validation.
+The [qualification report](docs/qualification/1.0.0.json) records the exact
+options and the two tested inputs. Each produced a two-layer board and a
+clean QMK build. Both passed independent KiCad checks with zero ERC findings,
+DRC findings, open connections, warnings and schematic mismatches under the
+[documented rule scope](docs/workflows/stm32.md#rule-scope).
 
-Actual copper on both faces and controller details: [ANSI61](docs/qualification/0.3.0-ansi61.png),
-[Compact68](docs/qualification/0.3.0-compact68.png). Fills are hidden for inspection;
-via and ground connections can continue on the other face or through those pours.
+| Layout | Full build | Peak RSS | Vias before → after final pass | Copper views |
+| --- | ---: | ---: | ---: | --- |
+| ANSI61 RGB | 11:41 | 1180 MiB | 403 → 385 | [Both layers](docs/qualification/1.0.0-ansi61.png) · [STM32](docs/qualification/1.0.0-ansi61-stm32.png) |
+| Compact68 RGB | 11:11 | 1206 MiB | 439 → 427 | [Both layers](docs/qualification/1.0.0-compact68.png) · [STM32](docs/qualification/1.0.0-compact68-stm32.png) |
+
+Times cover one full CLI build per layout. The jobs ran concurrently.
+RSS was sampled once per second across each process tree and can miss short
+peaks. Hardware operation and completion on other layouts remain unverified.
 
 ## Install
 
@@ -55,34 +56,39 @@ Supply a KLE file, its matrix/config sidecar, explicit tool paths, the pinned
 public donor directory and a new output directory. The parser supports bounded
 unrotated MX layouts; it does not accept every KLE feature or controller family.
 
-The reference-style profile used for qualification is explicit:
+Run the ordered profile used for qualification with the following options.
 
 ```sh
 smilepcb build --kle ./layout.kle.json --config ./keyboard.json \
   --tools ./tools.json --controller-source ./sources/le-chiffre \
   --output ./build/keyboard \
-  --unified-controller-plan --component-corridors --coherent-via-banks \
+  --matrix-style ordered --coherent-via-banks \
+  --unified-controller-plan --component-corridors \
   --placement-attempts 4 --placement-budget-s 600 \
-  --completion-budget-s 600 --routing-quality turns \
+  --completion-budget-s 600 --routing-quality legacy \
   --process-profile fr4-2l-1oz-0p5-0p2 --usb-max-length-mm none
 ```
 
 `none` disables only the geometric USB length cap. It preserves clearance,
-connectivity, pair-skew and the current single-layer/no-via USB checks; it is
-not an impedance or signal-integrity proof. The ordinary default remains 20 mm.
-The 600-second options bound their stages, not the whole command. Run one heavy
-build at a time; heuristic routing does not guarantee completion on any layout.
+connectivity, pair-skew and the current single-layer/no-via USB checks. Impedance and signal integrity require separate review. The ordinary default remains 20 mm.
+The 600-second budgets apply to individual stages. For the routing method
+above use the entire command, including `--routing-quality legacy`. This cost
+setting is independent of the ordered geometry. Standard mode uses
+`--matrix-style standard` and keeps the existing defaults.
 
-The package includes ANSI61, Compact68 and a smaller ST40-derived input. Only
-layouts explicitly listed in a release report have full-board qualification.
-No 40%/ANSI104 RGB completion guarantee is made for 0.3.0.
+The package includes ANSI61, Compact68 and ST40-derived inputs. Follow
+[the input example](docs/workflows/stm32.md#inputs-and-run) to copy the files.
+Dense 40% and ANSI104 RGB layouts are outside the 1.0.0 qualification scope.
 
 ## Outputs and acceptance
 
 A successful build retains a KiCad PCB and schematics, BOM, QMK sources and a
 clean firmware build, plus native and independent verification receipts under
 `finished/`. All generated files and scratch data stay below the chosen output.
-Existing outputs are rejected; the donor source is read-only and checksum-pinned.
+Choose a new output directory. The controller source is read-only and checksum-pinned.
+Look for `bank_reflow.accepted` in `result.json` to see whether the final
+bundle pass was applied. A rejected candidate keeps the checked original
+board and records a reason.
 
 Acceptance requires the complete matrix, ERC/DRC and schematic parity,
 independent saved-board pad connectivity, matching GPIO/key/LED positions and
