@@ -154,7 +154,7 @@ def _coherent_via_candidate(world,geometry,pad_ids,lands,clearance_nm,continuati
 
 def route_controller_ports(board,*,controller_refs,mcu_refs,plane_nets=(),usb_nets=(),
                            deadline,clearance_nm=200000,max_distance_nm=4500000,
-                           runway_nm=1000000,max_candidates=96,max_states=12000,
+                           runway_nm=1000000,max_candidates=96,max_states=12000,column_rails=None,
                            include_auxiliary_returns=False,include_nets=None,
                            access_mode='via',continuation_nm=0,coherent_banks=True,bank_pitch_nm=None,exit_bounds_nm=None,head_constraint=None,source_budget=None,coherent_via_banks=False):
     """Select feasible legacy sources, optionally prefer whole coherent groups.
@@ -266,7 +266,14 @@ def route_controller_ports(board,*,controller_refs,mcu_refs,plane_nets=(),usb_ne
                         order=sorted(members,key=lambda n:(members[n][1-axis],n));middle=(members[order[0]][1-axis]+members[order[-1]][1-axis])/2
                         desired=round(middle+(order.index(net)-(len(order)-1)/2)*pitch)
                         shifts_with_profiles.append((desired-origin[1-axis],('pitch',pitch)))
-                    for gap in (600000,1000000,1400000,2000000,2600000,3400000,4200000):
+                    gaps=(600000,1000000,1400000,2000000,2600000,3400000,4200000)
+                    rail_gap=None
+                    if column_rails and axis==0 and pad.GetParentFootprint().GetReference() in mcus:
+                        rail=column_rails.get(pad.GetNumber())
+                        if rail is not None and (rail-edge)*sign>0:
+                            rail_gap=(rail-edge)*sign
+                            gaps=sorted(set(gaps) | {rail_gap})
+                    for gap in gaps:
                         for tangent,bank_profile in shifts_with_profiles:
                             path=escape_path(origin,axis,sign,edge+sign*gap,tangent,neck_nm)
                             if path is None:continue
@@ -283,7 +290,7 @@ def route_controller_ports(board,*,controller_refs,mcu_refs,plane_nets=(),usb_ne
                                 'path':path,'layer':face,'via_nm':None,'heading_origin_nm':path[-2],
                                 'exit_nm':path[-1],'exit_layer':face,'axis':axis,'sign':sign,'circle':None,'hole':None,
                                 'shapes':[(face,shape) for shape in segments+[future]],
-                                'cost':sum(distance(a,z) for a,z in zip(path,path[1:]))})
+                                'cost':0 if gap==rail_gap and tangent==0 else sum(distance(a,z) for a,z in zip(path,path[1:]))})
                 for normal,tangent in shifts:
                     if time.monotonic()>=deadline:raise TimeoutError('Port candidate generation budget exhausted')
                     end=list(origin);end[axis]+=sign*normal;end[1-axis]+=tangent;end=tuple(end)

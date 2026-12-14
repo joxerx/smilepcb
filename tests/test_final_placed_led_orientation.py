@@ -236,8 +236,9 @@ def test_coordinator_records_real_rejected_placement_and_reaches_next_pose(tmp_p
     from contextlib import redirect_stdout
     tree=ast.parse((ROOT/'smilepcb/stm32/generate.py').read_text())
     pipeline=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='_pipeline')
+    prefer_front=next(n for n in tree.body if isinstance(n,ast.FunctionDef) and n.name=='_prefer_front')
     loop=next(n for n in pipeline.body if isinstance(n,ast.For) and ast.unparse(n.target)=='index')
-    code=compile(ast.fix_missing_locations(ast.Module(body=[loop],type_ignores=[])),'normal-generation-pose-loop','exec')
+    code=compile(ast.fix_missing_locations(ast.Module(body=[prefer_front,loop],type_ignores=[])),'normal-generation-pose-loop','exec')
     inputs=tmp_path/'inputs';inputs.mkdir()
     for name in ('layout.kle.json','keyboard.json'):(inputs/name).write_text('[]' if name.startswith('layout') else '{}')
     class NextPoseReached(Exception):pass

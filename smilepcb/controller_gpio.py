@@ -37,7 +37,7 @@ def minimum_assignment(costs):
     return result
 
 
-def assign_matrix_gpio(cfg,pin_xy,targets,*,excluded_gpios=(),banks=None,preferred_banks=(),uncertain_gpios=(),unwitnessed_gpios=()):
+def assign_matrix_gpio(cfg,pin_xy,targets,*,excluded_gpios=(),banks=None,preferred_banks=(),uncertain_gpios=(),unwitnessed_gpios=(),matrix_center_x=None):
     """Return a new shared CAD/QMK model, keeping fixed-function pins reserved."""
     updated=deepcopy(cfg);mcu=next(part for part in updated['parts'] if part['ref']=='U_MCU')
     groups=('rows','cols');pads=cfg['mcu_gpio_pads']
@@ -63,6 +63,7 @@ def assign_matrix_gpio(cfg,pin_xy,targets,*,excluded_gpios=(),banks=None,preferr
     if len(available)<len(names):raise ValueError('Insufficient available safe GPIO locations')
     def cost(net,gpio):return sum((a-b)**2 for a,b in zip(targets[net],pin_xy[gpio]))
     method='minimum squared distance to native matrix-pad centroids; routability unproven'
+    column_demand = None
     if banks is None:
         assignment=minimum_assignment([[cost(net,gpio) for gpio in available] for net in names])
         selected={net:available[index] for net,index in zip(names,assignment)}
@@ -71,7 +72,31 @@ def assign_matrix_gpio(cfg,pin_xy,targets,*,excluded_gpios=(),banks=None,preferr
         filtered={side:[g for g in rows if g in available] for side,rows in banks.items()}
         if {g for rows in filtered.values() for g in rows}!=set(available):
             raise ValueError('Physical banks omit available GPIOs')
-        allocation=bank_allocation(filtered,{group:len(logical[group]) for group in groups},preferred=preferred_banks,uncertain_pins=uncertain,unwitnessed_pins=unwitnessed)
+        ordered = cfg['layout'].get('matrix_style') == 'ordered'
+        if ordered and matrix_center_x is not None:
+            west = sum(targets[net][0] < matrix_center_x for net in logical['cols'])
+            column_demand = {'W': west, 'E': len(logical['cols'])-west}
+        allocation=bank_allocation(filtered,{group:len(logical[group]) for group in groups},
+            preferred=preferred_banks,uncertain_pins=uncertain,unwitnessed_pins=unwitnessed,
+            family_preferences={'cols': ('W', 'E')} if ordered else None,
+            family_demands={'cols': column_demand} if column_demand is not None else None)
+        planned = False
+        if ordered and cfg.get('field_runways'):
+            from .stm32.field_runways import choose_columns, spare_row_banks
+            columns = choose_columns(cfg['field_runways'], filtered, len(logical['cols']))
+            offered = spare_row_banks(filtered, columns or (), uncertain | unwitnessed)
+            candidates = {g for pins in offered.values() for g in pins}
+            target_y = sum(targets[n][1] for n in logical['rows'])/max(1,len(logical['rows']))
+            chip_y = sum(y for x,y in pin_xy.values())/len(pin_xy)
+            facing='N' if target_y < chip_y else 'S'
+            rows = bank_allocation(offered, {'rows': len(logical['rows'])},
+                family_preferences={'rows':(facing,)},
+                uncertain_pins=uncertain & candidates, unwitnessed_pins=unwitnessed & candidates)
+            if columns and rows:
+                planned = True
+                allocation = dict(rows=rows['rows'],cols=columns)
+            else:
+                updated.pop('field_runways',None)
         if allocation is None:raise ValueError('No exclusive physical-bank capacity for matrix roles')
         selected={}
         for group in groups:
@@ -82,6 +107,8 @@ def assign_matrix_gpio(cfg,pin_xy,targets,*,excluded_gpios=(),banks=None,preferr
             signals=sorted(logical[group],key=lambda n:(targets[n][axis],n))
             selected.update(zip(signals,[g for _,pins in chunks for g in pins]))
         method='certified-first exclusive banks; contiguous target-ordered chunks; joint routability unproven'
+        if planned:
+            method='lateral field corridors with physical window assignment'
     previous={name:gpio for group in groups for name,gpio in zip(logical[group],cfg['layout']['gpio'][group])}
     if any(gpio not in pin_xy for gpio in previous.values()):raise ValueError('Current GPIO geometry is missing')
     declared_unused=set(mcu.get('no_connect',()))
@@ -94,6 +121,7 @@ def assign_matrix_gpio(cfg,pin_xy,targets,*,excluded_gpios=(),banks=None,preferr
         value=[selected[name] for name in logical[group]]
         updated['layout']['gpio'][group]=value;updated['qmk']['matrix_pins'][group]=value[:]
     return updated,{'method':method,
+        **({'column_bank_demand': column_demand} if column_demand is not None else {}),
         'assignment':selected,'previous':previous,'safe_available_pins':len(available),'excluded_gpios':sorted(excluded),'uncertain_selected':sorted(set(selected.values())&uncertain),'unwitnessed_selected':sorted(set(selected.values())&unwitnessed),
         'squared_distance_before':sum(cost(net,gpio) for net,gpio in previous.items()),
         'squared_distance_after':sum(cost(net,gpio) for net,gpio in selected.items())}

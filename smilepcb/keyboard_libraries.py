@@ -25,23 +25,27 @@ def create_libraries(project):
     led = deepcopy(cutout); led[1] = 'MINI_E'
     led[:] = [n for n in led if not (s.tag(n) in ('fp_line','fp_arc') and s.one(n,'layer')[1] == 'Edge.Cuts')]
     s.write(folder/'MINI_E.kicad_mod', led)
-    for size in ('2.00','6.25'):
-        original = s.SUPPORT/'footprints/Button_Switch_Keyboard.pretty'/('SW_Cherry_MX_'+size+'u_PCB.kicad_mod')
+    for size in ('2.00','3.00','6.25'):
+        if size == '3.00':
+            original = DATA/'STAB_MX_P_3u.kicad_mod'
+        else:
+            original = s.SUPPORT/'footprints/Button_Switch_Keyboard.pretty'/('SW_Cherry_MX_'+size+'u_PCB.kicad_mod')
         src = s.read(original)
         tree = [s.S('footprint'),'STAB_'+size,[s.S('version'),20240108],
                 [s.S('generator'),s.S('pcbnew')],[s.S('layer'),'F.Cu'],
                 [s.S('descr'),'PCB-mount MX stabilizer holes derived from '+original.name]]
         xs = []
         for pad in s.children(src,'pad'):
-            at = s.one(pad,'at')
-            if str(pad[2]) != 'np_thru_hole' or abs(at[1]+2.54) < 8: continue
             copy = deepcopy(pad); pos = s.one(copy,'at')
-            pos[1] = round(pos[1]+2.54,6); pos[2] = round(pos[2]-5.08,6)
+            if size != '3.00':
+                if str(pad[2]) != 'np_thru_hole' or abs(pos[1]+2.54) < 8: continue
+                pos[1] = round(pos[1]+2.54,6); pos[2] = round(pos[2]-5.08,6)
             tree.append(copy); xs.append(pos[1])
         if len(xs) != 4: raise ValueError('Unexpected standard stabilizer geometry')
         # Separate local courtyards leave the switch's stem/socket envelope free.
+        half_width = 3.375 if size == '3.00' else 2.25
         for x in sorted(set(xs)):
-            corners = [(x-2.25,-9),(x+2.25,-9),(x+2.25,10.5),(x-2.25,10.5)]
+            corners = [(x-half_width,-9),(x+half_width,-9),(x+half_width,10.5),(x-half_width,10.5)]
             for a,b in zip(corners,corners[1:]+corners[:1]):
                 tree.append([s.S('fp_line'),[s.S('start'),*a],[s.S('end'),*b],
                              [s.S('stroke'),[s.S('width'),.05],[s.S('type'),s.S('default')]],

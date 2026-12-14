@@ -239,3 +239,19 @@ def test_compose_rebind_permits_only_exact_declared_labels(monkeypatch,change):
     else:after['footprints']['load']['pads'][0]['net']='/undeclared'
     from smilepcb.keyboard_routing.controller_local import rebind_local_closures
     with pytest.raises(ValueError):rebind_local_closures(before,after,local,net_remap=remap)
+
+
+def test_led_keyfield_uses_only_present_local_signal_targets():
+    from smilepcb.keyboard_routing.controller_local import _launch_signals
+    from smilepcb.stm32.generate import _prefer_front
+    cfg={'layout':{'matrix_style':'ordered','rgb':True},'plane_nets':['GND'],
+         'parts':[{'ref':'U_MCU','nets':{'1':'+3V3','2':'GND','3':'DATA','4':'OTHER'}},
+                  {'region':'matrix','side':'B.Cu'},{'region':'rgb','side':'B.Cu'}]}
+    targets={'DATA','GND','+3V3','AUX'}
+    assert _launch_signals(cfg,targets)=={'DATA'}
+    assert _prefer_front(cfg)
+    cfg['parts'][1]['side']='F.Cu'
+    assert not _prefer_front(cfg)
+    cfg['layout']['rgb']=False
+    assert not _launch_signals(cfg,targets)
+    assert not _prefer_front(cfg)

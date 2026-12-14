@@ -111,6 +111,11 @@ def _prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,colle
         if conditional and conditional['accepted']:
             state=matrix_pad_state(board,nets,deadline);grids=()
         else:grids=(500000,125000)
+        # A coarse miss in a half-mm GPIO bank need not displace any copper.
+        # Spend a bounded fine pass before negotiating edits to local RGB nets.
+        fine_first=bool(participant_ownership is not None and cfg['layout'].get('rgb')
+                        and cfg['layout'].get('matrix_style')=='ordered'
+                        and deadline-time.monotonic()>120)
         for resolution,step in enumerate(grids):
             for kind in ('rows','columns'):
                 if deadline-time.monotonic()<12:break
@@ -132,7 +137,7 @@ def _prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,colle
                                 'graph':router.graph_diagnostic})
             state=matrix_pad_state(board,nets,deadline)
             if not state['missing']:break
-            if step==500000:
+            if step==(125000 if fine_first else 500000):
                 # Backtracking needs the same finite stage window as forward
                 # search. Two fine-grid retries previously spent it all before
                 # recovery could even start. Keep fine routing as the fallback.
@@ -204,6 +209,31 @@ def _prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,colle
             # Keep the proved incumbent; final native rules still gate it.
             report['pre_receipt_hygiene']={'retained_incumbent':True,'reason':str(error),
                                           'removed_ids':[],'trimmed_ids':[]}
+    if cfg['layout'].get('matrix_style') == 'ordered' and not cfg['layout']['rgb']:
+        from .bundle_blocker_detours import reroute_blockers
+        from .trunk_first import route_trunk_first
+
+        immutable = set(before['tracks']) | source_protected
+        immutable.update(u for port in live_ports for u in port['added_ids'])
+        immutable.update(u for u,role in report['roles'].items() if role.endswith('_trunk'))
+        movable = {u for u,role in report['roles'].items() if role in ('row_link','row_access')}
+        with reserve_launches(remaining_ports):
+            detours = reroute_blockers(board,bundle_nets=set(phases['columns']),movable_ids=movable,
+                protected_ids=immutable,face=row_layer,deadline=min(deadline-7,time.monotonic()+30))
+        report['bundle_blocker_detours'] = detours
+        if detours['accepted']:
+            retired = set(detours['removed_ids'])
+            new_ids = set(detours['new_ids'])
+            current = snapshot(board)['tracks']
+            report['roles'] = {u:role for u,role in report['roles'].items() if u not in retired}
+            report['roles'].update({u:('row_link' if family[current[u]['net']]=='rows' else 'column_access')
+                                    for u in new_ids})
+            report['owned_ids'] = sorted(set(report['owned_ids']) - retired | new_ids)
+            report['generated_owned_ids'] = sorted(set(report['generated_owned_ids']) - retired | new_ids)
+        report['trunk_first'] = route_trunk_first(board, live_ports, column_nets=set(phases['columns']),
+            row_nets=set(phases['rows']),
+            protected_ids=set(before['tracks']) | source_protected | set(report['owned_ids']),
+            deadline=min(deadline-4, time.monotonic()+165))
     after=snapshot(board);new_partitions=pad_partitions(board,deadline)
     if not preserves_contacts([list(g) for g in old_partitions],[list(g) for g in new_partitions]):
         raise ValueError('Matrix preparation lost an existing physical contact')
@@ -223,7 +253,7 @@ def _prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,colle
     return report
 
 
-def prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,collectors=False,recovery_deadline=None,generated_heads=None,exit_bounds_nm=None,corridor_plan=None,participant_ownership=None):
+def prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,collectors=False,recovery_deadline=None,generated_heads=None,exit_bounds_nm=None,corridor_plan=None,participant_ownership=None,on_incomplete=None):
     """Keep generated-head replacement atomic through polish and receipt handoff."""
     from copy import deepcopy
     from .interface_launches import current_launch_inventory
@@ -240,6 +270,7 @@ def prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,collec
             ports=ports,collectors=collectors,recovery_deadline=recovery_deadline,
             generated_heads=generated_heads,exit_bounds_nm=exit_bounds_nm,corridor_plan=corridor_plan,**({'participant_ownership':participant_ownership} if participant_ownership is not None else {}))
         accepted=result.get('complete') is True and result.get('controller_connected') is True
+        if not accepted and on_incomplete is not None:on_incomplete(result)
         return result
     finally:
         if corridor_plan is not None and not accepted:corridor_plan.phase='rejected'

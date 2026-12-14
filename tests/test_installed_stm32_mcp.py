@@ -157,10 +157,11 @@ except KeyboardInterrupt:print('cleanup handler installed')
 
 @pytest.mark.parametrize('policy',[None,35_000_000,20_000_000])
 def test_mcp_dispatch_preserves_explicit_usb_policy_and_source_options(tmp_path,monkeypatch,policy):
-    payload={**options(tmp_path),'usb_max_length_nm':policy,'coherent_via_banks':True,'unified_controller_plan':True,'component_corridors':True};seen=[]
+    payload={**options(tmp_path),'usb_max_length_nm':policy,'coherent_via_banks':True,'unified_controller_plan':True,'component_corridors':True,'matrix_style':'ordered'};seen=[]
     monkeypatch.setattr(generate,'_execute',lambda *a:seen.append(a[-1]) or {})
     mcp_jobs.dispatch({'workspace':str(tmp_path),'operation':'generate_keyboard','generation':payload})
     assert seen[-1].usb_max_length_nm==policy
+    assert seen[-1].matrix_style=='ordered'
     assert seen[-1].coherent_via_banks and seen[-1].unified_controller_plan and seen[-1].component_corridors
 
 
@@ -173,3 +174,11 @@ def test_mcp_advertises_legacy_usb_default_and_nullable_opt_out(tmp_path):
     assert props['coherent_via_banks']['default'] is False
     assert props['unified_controller_plan']['default'] is False
     assert props['component_corridors']['default'] is False
+    assert props['matrix_style']['default']=='standard'
+    assert set(props['matrix_style']['enum'])=={'standard','ordered'}
+
+
+@pytest.mark.parametrize('bad',[None,True,'unknown',{}])
+def test_generation_rejects_unknown_matrix_style(tmp_path,bad):
+    with pytest.raises(ValueError,match='matrix_style'):
+        mcp_jobs.generation_arguments(tmp_path,{**options(tmp_path),'matrix_style':bad})

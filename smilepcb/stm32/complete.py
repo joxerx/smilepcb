@@ -115,7 +115,18 @@ try:
         checks=rule_checks(project,out/('reported-tail-checks-'+str(index)),'keyboard',timeout_s=240,deadline=deadline)
     require_clean_rules(checks)
     if independent['pad_group_gaps']:raise ValueError('Cleanup left pad-group gaps')
+    bank_status = None
+    if '--reflow-banks' in sys.argv[5:]:
+        from smilepcb.stm32.bank_finish import finish
+        announce('Reflow lateral controller bank and qualify saved copy')
+        independent, checks, bank_status = finish(
+            project, out, independent, checks, protected=protected, deadline=deadline,
+            verify=lambda path: call('verify', tag='bank-connectivity', board_override=path))
+        (out/'bank-result.json').write_text(json.dumps(bank_status,indent=2)+'\n')
+        print('Bank reflow', bank_status, flush=True)
     result={'complete':True,'fixture':sys.argv[4],'routing_quality':quality,'generation_profile':profile,'upstream_generation_profile':upstream_profile,'independent':independent,'native_checks':checks,'firmware':firmware,'history':history,'elapsed_s':time.perf_counter()-started,'output_hashes':file_hashes(project),'hardware_tested':False}
+    if bank_status is not None:
+        result['bank_reflow'] = bank_status
     (out/'result.json').write_text(json.dumps(result,indent=2)+'\n');announce('Complete software acceptance')
 except BaseException as error:
     (out/'failure.json').write_text(json.dumps({'complete':False,'generation_profile':profile,'upstream_generation_profile':upstream_profile,'stage':stage,'error':str(error),'firmware':firmware,'history':history,'elapsed_s':time.perf_counter()-started},indent=2)+'\n')

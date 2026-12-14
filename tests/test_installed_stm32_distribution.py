@@ -25,8 +25,12 @@ def artifact(request):
 def test_built_artifact_carries_the_real_coordinator_inputs_stages_and_notices(artifact):
     kind,archive,members=artifact
     for name in ('generate.py','place.py','complete.py','route.py','route_global.py','context.py','controller-manifest.json',
+                 'bank_finish.py','field_runways.py','inputs/ansi61/layout.kle.json','inputs/compact68/layout.kle.json',
                  'inputs/st40-grid48/layout.kle.json','inputs/st40-grid48/keyboard.json','inputs/st40-grid48/SOURCES.md'):
         assert 'smilepcb/stm32/'+name in members,(archive.name,name)
+    for name in ('bank_reflow','bank_reflow_geometry','bank_extension','bundle_blocker_detours','trunk_first'):
+        assert f'smilepcb/keyboard_routing/{name}.py' in members,(archive.name,name)
+    assert 'smilepcb/data/keyboard/STAB_MX_P_3u.kicad_mod' in members
     notice=members['smilepcb/stm32/inputs/st40-grid48/SOURCES.md']
     assert b'85a298d5c642bd3f0558771611119981649b09ad' in notice
     metadata=next(data for name,data in members.items() if name.endswith('/METADATA') or name=='PKG-INFO')

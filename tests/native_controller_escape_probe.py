@@ -27,7 +27,11 @@ chip=p.FOOTPRINT(board);chip.SetReference(ref);chip.SetPosition(vec((15000000,16
 def pad(number,net,point):
     q=p.PAD(chip);q.SetNumber(number);q.SetNet(board.FindNet(net));q.SetAttribute(p.PAD_ATTRIB_SMD);q.SetShape(p.PAD_SHAPE_RECT)
     q.SetSize(vec((300000,1400000)));q.SetPosition(vec(point));ls=p.LSET();ls.AddLayer(p.F_Cu);q.SetLayerSet(ls);chip.Add(q);return q
-pad('left','sense_a',(14750000,15000000));pad('left','sense_a',(14800000,15000000));pad('right','sense_b',(15250000,15000000))
+if case=='rails':
+    for number,net,y in [('left','sense_a',16250000),('left','sense_a',16250000),('right','sense_b',16750000)]:
+        pad(number,net,(16500000,y)).SetSize(vec((1400000,300000)))
+else:
+    pad('left','sense_a',(14750000,15000000));pad('left','sense_a',(14800000,15000000));pad('right','sense_b',(15250000,15000000))
 frame=(12500000,12500000,17500000,18500000)
 if case=='zero-neck':
     # Only the two straight normal approaches of sense_a are blocked. The
@@ -62,6 +66,7 @@ if case=='exception':
 try:
     result=route_controller_escapes(board,controller_refs={ref},mcu_refs={ref},
         include_nets={'sense_a','sense_b'},exit_bounds_nm={ref:frame},
+        **({'column_rails':{'left':22000000,'right':22000000}} if case=='rails' else {}),
         deadline=time.monotonic()+12 if case!='expired' else time.monotonic()-1,
         clearance_nm=173000,search_budget_s=1,max_ripups=2)
 except RuntimeError:
@@ -70,6 +75,8 @@ after=snapshot(board);report={'available':True,'accepted':result['accepted'],'un
     'caught_exception':caught,'reason':result.get('reason')}
 if result['accepted']:
     ports=result['ports'];items={t.m_Uuid.AsString():t for t in board.GetTracks()}
+    if case=='rails':
+        assert all(q['kind']=='same_layer' and q['exit_nm'][0]==22000000 for q in ports),ports
     if case=='contract':
         from smilepcb.keyboard_routing.collector_assignment import collector_assignment
         from smilepcb.keyboard_routing.gpio import apply_exit_assignment

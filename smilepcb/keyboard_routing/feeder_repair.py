@@ -109,6 +109,16 @@ def _advance_participant_epoch(before,after,ownership,nets,protected,emitted):
     return narrowed,(set(new)-permitted)|set(protected)
 
 
+def _unrestored_nets(trial):
+    """Include displaced local contacts that the matrix-only gap map cannot see."""
+    lost=set(trial.get('after') or ())-set(trial.get('before',()))
+    for row in trial.get('restoration',()):
+        if (row.get('phase')=='displaced_partition' and row.get('partition_proof_checked')
+                and row.get('restored') is False and row.get('net')):
+            lost.add(row['net'])
+    return lost
+
+
 def repair_feeders(board, nets, protected, *, deadline, ports=None, source_ports=None, target_order=None, participant_ownership=None):
     """Repair a group or start with individual physical targets within one clock."""
     from .interface_launches import current_launches, interface_identity
@@ -127,7 +137,7 @@ def repair_feeders(board, nets, protected, *, deadline, ports=None, source_ports
         if participant_ownership is not None and len(pending)==1:
             rejected=history[-1];after=rejected.get('after')
             if (after is None or set(pending)&after.keys()
-                    or not after.keys()-rejected.get('before',{}).keys()
+                    or not _unrestored_nets(rejected)
                     or not rejected.get('plan',{}).get('removed')):
                 return history  # Same scope without a witnessed new blocker is no new experiment.
         choices = sorted(pending, key=lambda net: (pending[net], net))[:3]
@@ -167,7 +177,7 @@ def repair_feeders(board, nets, protected, *, deadline, ports=None, source_ports
             rejected=history[-1] if participant_ownership is not None and history else {}
             after=rejected.get('after')
             if after is not None and net not in after:
-                reopened=after.keys()-rejected.get('before',{}).keys()
+                reopened=_unrestored_nets(rejected)
                 if reopened:
                     from smilepcb.native_worker import snapshot
                     restored=snapshot(board)['tracks']
@@ -197,7 +207,7 @@ def repair_feeders(board, nets, protected, *, deadline, ports=None, source_ports
                 after = rejected.get('after')
                 if after is None or net in after:
                     break
-                reopened = after.keys() - rejected['before'].keys()
+                reopened = _unrestored_nets(rejected)
                 removed = set(rejected.get('plan', {}).get('removed', ())) - blocker_ids
                 if not reopened or not removed:
                     break

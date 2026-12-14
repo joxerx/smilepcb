@@ -32,12 +32,36 @@ def authorize_reported_ids(findings,*,generated_ids,protected_ids,matrix_ids=())
 
 
 def retire_prerequisites(contract,findings,*,generated_ids,protected_ids):
+    """Derive a candidate receipt. The native guard must re-prove all terminals.
+
+    An access stub can be part of the frozen field. A DRC report alone must
+    never authorize deleting a trunk, a via or the last access for a net.
+    """
     selected=reported_ids(findings)
     if (not isinstance(contract,dict) or contract.get('schema')!=1
             or not isinstance(contract.get('roles'),dict) or not isinstance(contract.get('prerequisite_tracks'),dict)):
         raise ValueError('Actual field prerequisite receipt required')
-    authorize_reported_ids(findings,generated_ids=generated_ids,protected_ids=protected_ids,matrix_ids=contract['roles'])
+    authorize_reported_ids(findings,generated_ids=generated_ids,protected_ids=protected_ids)
+    roles=contract['roles']
+    tracks=contract.get('tracks',{})
+    if not isinstance(tracks,dict) or tracks.keys()!=roles.keys():
+        raise ValueError('Missing matrix track bindings')
+    access=selected & roles.keys()
+    if access:
+        if contract.get('scope')!='matrix-with-controller':
+            raise ValueError('Access cleanup requires the full matrix')
+        retained={(role,tracks[uid]['net']) for uid,role in roles.items()
+                  if uid not in selected and tracks[uid].get('class')=='PCB_TRACK'}
+        for uid in access:
+            shape=tracks[uid]
+            if (roles[uid] not in ('row_access','column_access')
+                    or shape.get('class')!='PCB_TRACK' or shape.get('locked') is not False
+                    or (roles[uid],shape.get('net')) not in retained):
+                raise ValueError('Reported track is not redundant generated matrix access')
     result=deepcopy(contract)
+    for uid in access:
+        del result['tracks'][uid]
+        del result['roles'][uid]
     result['prerequisite_tracks']={u:q for u,q in result['prerequisite_tracks'].items() if u not in selected}
     return result
 

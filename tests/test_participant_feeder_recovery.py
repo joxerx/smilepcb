@@ -32,6 +32,12 @@ class MixedFixture(Fixture):
         native_graph=sys.modules['smilepcb.keyboard_routing.native_graph'];old_negotiate=self.negotiate;old_route=self.route
         def negotiate(board,missing,protected,deadline,**kw):
             assert missing=={'target'} and self.return_net not in missing
+            if 'return-cut' in protected:
+                # The first edit failed its return proof. This fixture has
+                # no second crossing, so the protected retry has to give up.
+                assert fail_return is True and self.recovery_calls
+                assert 'return-unknown' in protected and frame(board)==self.before
+                return dict(connected=0,removed=[],added=[])
             assert 'return-cut' not in protected and 'return-unknown' in protected
             plan=old_negotiate(board,missing,protected,deadline,**kw)
             removed={'return-cut','return-cut-2'} if old_orphan else {'return-cut'}
@@ -66,6 +72,8 @@ def test_unrestored_return_rejects_target_success_and_rolls_back_every_object(mo
         with pytest.raises(RuntimeError,match='strict participant'):f.run(participant_ownership=f.owner_token)
     else:
         history=f.run(participant_ownership=f.owner_token);assert history[0]['accepted'] is False
+        if failure is True:
+            assert history[1]['protected_incumbents']==[f.return_net] and not history[1]['accepted']
     assert frame(f.board)==f.before
     assert partitions(f.board,100)==f.before_parts and f.scope_after==f.scope_before
 

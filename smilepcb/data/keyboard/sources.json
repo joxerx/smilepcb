@@ -26,5 +26,12 @@
     "blob_sha1": "4fe041e077a8179e50d8d068fb5803cf1f80abba",
     "sha256": "6e471d647db50527d0c75ee5f1a55a74012ab177c73282bef0bdc7f6562b7ded",
     "filename": "LICENSE"
+  },
+  {
+    "path": "footprints/marbastlib-mx.pretty/STAB_MX_P_3u.kicad_mod",
+    "url": "https://github.com/ebastler/marbastlib/blob/91c8fd4c00d59470eb9db17299a26d2ef8817182/footprints/marbastlib-mx.pretty/STAB_MX_P_3u.kicad_mod",
+    "blob_sha1": "e264d42f0fb9cb5ceba2e838109ca4ad8f7322c1",
+    "sha256": "39bec3c35762c27169db762f09cd572f77bd6e0001d948dfc5fd40a9f0527af5",
+    "filename": "STAB_MX_P_3u.kicad_mod"
   }
 ]

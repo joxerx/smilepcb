@@ -14,6 +14,8 @@ import sys
 import tempfile
 import time
 
+from .core_pose_geometry import _turn
+
 
 def _digest(value):return hashlib.sha256(json.dumps(value,sort_keys=True).encode()).hexdigest()
 def _check(deadline):
@@ -51,6 +53,43 @@ def _move_packed_core(objects,old,new):
         obj.Move(p.VECTOR2I(*new['origin_nm']))
 
 
+def _lateral_matrix_fit(core_objects, cfg, baseline, lane_pitch):
+    """Estimate the physical left/right capacity for the columns on each pose."""
+    from collections import Counter, defaultdict
+    from statistics import median
+    from smilepcb.keyboard_layout import COL_PINS, ROW_PINS
+
+    chip = next(obj for obj in core_objects
+                if hasattr(obj, 'Pads') and obj.GetReference() == 'U_MCU')
+    safe = {cfg['mcu_gpio_pads'][pin] for pin in set(ROW_PINS) | set(COL_PINS)
+            if pin in cfg['mcu_gpio_pads']}
+    center = chip.GetPosition()
+    pad_offsets = [(pad.GetPosition().x-center.x, pad.GetPosition().y-center.y)
+                   for pad in chip.Pads() if pad.GetNumber() in safe]
+    by_column = defaultdict(list)
+    for key in cfg['layout']['keys']:
+        by_column[key['matrix'][1]].append(round(key['center_mm'][0]*1e6))
+    columns = sorted(median(xs) for xs in by_column.values())
+    capacity = {}
+    for angle in (0, 90, 180, 270):
+        offsets = [_turn(point, angle-baseline['rotation_deg']) for point in pad_offsets]
+        capacity[angle] = Counter(1 if x > 0 else -1 for x, y in offsets if abs(x) > abs(y))
+    origin_offset = (center.x-baseline['origin_nm'][0], center.y-baseline['origin_nm'][1])
+
+    def estimate(pose, spaces):
+        angle = pose['rotation_deg']
+        x = pose['origin_nm'][0] + _turn(origin_offset, angle-baseline['rotation_deg'])[0]
+        left = sum(position < x for position in columns)
+        right = len(columns)-left
+        shortage = max(0, left-capacity[angle][-1]) + max(0, right-capacity[angle][1])
+        # Reserve room for one coherent bank to turn on each occupied side.
+        space_deficit = (max(0, left*lane_pitch-spaces['left']) +
+                         max(0, right*lane_pitch-spaces['right']))
+        return shortage, space_deficit//lane_pitch, abs(left-right)
+
+    return estimate
+
+
 def balance_packed_core(board,cfg,core_objects,baseline_pose,*,deadline,legal,excluded=(),allowed_rotations=(0,90,180,270)):
     """Consume the existing four-side search at the actual pre-aux boundary.
 
@@ -68,9 +107,22 @@ def balance_packed_core(board,cfg,core_objects,baseline_pose,*,deadline,legal,ex
     pitch=round(min((math.dist(a,b)*1e6 for i,a in enumerate(centres) for b in centres[i+1:] if a!=b),default=10_000_000))
     rules=board.GetDesignSettings()
     process_pitch=max(rules.m_TrackMinWidth+rules.m_MinClearance,(rules.m_ViasMinSize+rules.m_TrackMinWidth+1)//2+rules.m_MinClearance)
+    matrix_fit = (_lateral_matrix_fit(core_objects, cfg, baseline, process_pitch)
+                  if cfg['layout'].get('matrix_style') == 'ordered' else None)
+    runways = None
+    if matrix_fit and cfg.get('mcu_gpio_pads'):
+        from .field_runways import runway_estimator
+        runways = runway_estimator(oracle,cfg,core_objects,baseline,pitch,rules.m_TrackMinWidth)
     def measure(pose,*,deadline=None):
         if pose['rotation_deg'] not in allowed_rotations:return {'legal':False,'status':'rotation_constraint'}
-        return oracle(pose,deadline=deadline)
+        result = oracle(pose,deadline=deadline)
+        if matrix_fit is not None and result['legal']:
+            result['matrix_bank_fit'] = matrix_fit(pose, result['side_space_nm'])
+            if runways:
+                plan = runways(pose)
+                preference = plan['score'] if plan else (0,)*(8 if cfg['layout'].get('rgb') else 7)
+                result['matrix_bank_fit'] = (*preference, *result['matrix_bank_fit'])
+        return result
     admission_reserve=min(5,max(.001,(deadline-time.monotonic())*.2))
     search=balanced_pose_search(oracle.bounds,baseline,coarse_step_nm=max(1,pitch//4),min_step_nm=max(1,process_pitch//4),oracle=measure,deadline=deadline-admission_reserve,max_evaluations=8192,limit=6)
     report={k:deepcopy(v) for k,v in search.items() if k!='samples'}
@@ -112,7 +164,11 @@ def balance_packed_core(board,cfg,core_objects,baseline_pose,*,deadline,legal,ex
         return (q['rotation_deg'] in tried_angles,_balanced_metrics(q['diagnostics']),
             sum((q['origin_nm'][i]-baseline['origin_nm'][i])**2 for i in (0,1)),q['rotation_deg'],q['origin_nm'])
     ordinary_leader=min(ranked,key=ordinary) if ranked else None
-    ranked.sort(key=lambda q:(same_region(q),*ordinary(q)))
+    def loses_banks(q):
+        if not (failed_regions and runways and cfg['layout'].get('rgb')):return False
+        plan=runways(q)
+        return not plan or any(abs(arm['x']-arm['start'])<process_pitch for arm in plan['arms'].values())
+    ranked.sort(key=lambda q:(loses_banks(q),same_region(q),*ordinary(q)))
     # New regions are a preference, never a prohibition. Retain one ordinary
     # fallback within the existing six Native admissions if new regions fail.
     if ordinary_leader is not None and ordinary_leader not in ranked[:6]:
@@ -129,6 +185,8 @@ def balance_packed_core(board,cfg,core_objects,baseline_pose,*,deadline,legal,ex
         try:
             if legal(core_objects) and time.monotonic()<deadline:
                 report.update(native_legal=True,selected_metrics=deepcopy(candidate['diagnostics']))
+                if runways:
+                    report['field_runways'] = runways(pose)
                 return pose,report
         except BaseException:
             _move_packed_core(core_objects,pose,baseline)
@@ -208,11 +266,6 @@ def _mechanics(board,cfg):
     return result
 
 
-def _rotate(point,angle):
-    x,y=point
-    return ((x,y),(-y,x),(-x,-y),(y,-x))[(angle%360)//90]
-
-
 def _bounded_pose_events(baseline,events,*,pitch_nm,limit=48):
     """Share the finite estimate pool across cardinal poses at real events."""
     origin=tuple(baseline['origin_nm']);angle=baseline['rotation_deg']
@@ -234,8 +287,8 @@ def _transform_features(features,old_origin,old_angle,new_origin,new_angle):
     for feature in features:
         a,b,c,d=feature['box'];corners=[]
         for point in ((a,b),(a,d),(c,b),(c,d)):
-            local=_rotate((point[0]-old_origin[0],point[1]-old_origin[1]),-old_angle)
-            turned=_rotate(local,new_angle);corners.append((turned[0]+new_origin[0],turned[1]+new_origin[1]))
+            local=_turn((point[0]-old_origin[0],point[1]-old_origin[1]),-old_angle)
+            turned=_turn(local,new_angle);corners.append((turned[0]+new_origin[0],turned[1]+new_origin[1]))
         result.append(dict(feature,box=[min(p[0] for p in corners),min(p[1] for p in corners),max(p[0] for p in corners),max(p[1] for p in corners)]))
     return result
 

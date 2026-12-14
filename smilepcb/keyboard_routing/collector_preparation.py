@@ -260,6 +260,7 @@ def prepare_collector_matrix(board,cfg,*,controller_refs,nets,targets,fixed_port
             # no new worker allowance is introduced.
             share=max(0,deadline-time.monotonic()) if coupled else max(30,deadline-time.monotonic()-30*(len(pitches)-index-1))
             stop=min(deadline,time.monotonic()+share)
+            captured=False
             trial={'bank_pitch_nm':spacing,'accepted':False,'budget_allocation':'coupled_banks_shared_remaining_deadline' if coupled else 'legacy_pitch_reservation'};candidate_cfg=cfg;trial_started=time.monotonic()
             try:
                 source_before=snapshot(board)
@@ -333,7 +334,15 @@ def prepare_collector_matrix(board,cfg,*,controller_refs,nets,targets,fixed_port
                     # Capture the actual assigned heads before matrix routing can retire them.
                     from .interface_contract import capture_interfaces,verify_interfaces
                     interface=capture_interfaces(board,candidate_cfg,ports,deadline=stop-2,local_closed=local_closed)
-                    matrix=matrix_stage.prepare_matrix(board,candidate_cfg,row_layer=row,column_layer=column,deadline=stop-2,recovery_deadline=max(deadline,recovery_deadline or deadline)-2,ports=ports,collectors=not retained_source,generated_heads=generated_heads,exit_bounds_nm=exit_bounds_nm,**({'participant_ownership':participants} if participants is not None else {}),**({'corridor_plan':corridor_plan} if corridor_plan is not None else {}))
+                    def capture_pending(result):
+                        # Save the rejected geometry while it still matches the
+                        # measured partitions. prepare_matrix restores it on exit.
+                        nonlocal captured
+                        trial.update(matrix=result,assignment=assignment,reason=result.get('reason','Incomplete matrix'))
+                        on_rejection(board,candidate_cfg,index,trial)
+                        captured=True
+                    preview={'on_incomplete':capture_pending} if on_rejection and retained_source else {}
+                    matrix=matrix_stage.prepare_matrix(board,candidate_cfg,**preview,row_layer=row,column_layer=column,deadline=stop-2,recovery_deadline=max(deadline,recovery_deadline or deadline)-2,ports=ports,collectors=not retained_source,generated_heads=generated_heads,exit_bounds_nm=exit_bounds_nm,**({'participant_ownership':participants} if participants is not None else {}),**({'corridor_plan':corridor_plan} if corridor_plan is not None else {}))
                 if corridor_plan is not None:
                     prerequisites=sorted(set(prerequisites)|set(matrix.get('component_corridors',{}).get('fixed_prerequisite_ids',())))
                 trial['matrix']=matrix;trial['assignment']=assignment
@@ -351,7 +360,7 @@ def prepare_collector_matrix(board,cfg,*,controller_refs,nets,targets,fixed_port
             except (ValueError,TimeoutError) as error:
                 trial['reason']=str(error);trial['elapsed_s']=time.monotonic()-trial_started
                 trial['error_stack']=[{'module':Path(f.filename).name,'function':f.name,'line':f.lineno} for f in traceback.extract_tb(error.__traceback__)]
-                if on_rejection is not None:on_rejection(board,candidate_cfg,index,trial)
+                if on_rejection is not None and not captured:on_rejection(board,candidate_cfg,index,trial)
                 result['trials'].append(trial);result.update(reason=str(error),matrix=trial.get('matrix',{}))
                 rollback()
         return cfg,result

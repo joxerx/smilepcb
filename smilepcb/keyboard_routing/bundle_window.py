@@ -51,3 +51,19 @@ def first_exit_distance(paths,bounds):
                 elif delta<0:ts.append((low-a[i])/delta)
             return distance+max(0,min(ts))*span
     return distance
+
+
+def window_groups(rows):
+    from collections import defaultdict
+
+    banks=defaultdict(list)
+    for row in rows:banks[tuple(row['heading']),row['width']].append(row)
+    out=[];seen=set()
+    for (heading,width),bank in sorted(banks.items()):
+        normal=(-heading[1],heading[0]);bank.sort(key=lambda q:(sum(q['pad_position'][i]*normal[i] for i in (0,1)),q['net']))
+        proposals=[bank[i:i+6] for i in range(0,len(bank),6)]+[bank[i:i+2] for i in range(len(bank)-1)]
+        for group in proposals:
+            if len(group)<2:continue
+            key=tuple(sorted(q['net'] for q in group))
+            if key not in seen:seen.add(key);out.append(group)
+    return sorted(out,key=lambda g:(-len(g),tuple(q['pad_position'] for q in g)))

@@ -82,7 +82,7 @@ def pitch_transition(starts,axis,sign,rail,neck_nm,pitch_nm):
     return result if all(result) else None
 
 
-def bank_allocation(banks,needs,preferred=(),*,uncertain_pins=(),unwitnessed_pins=()):
+def bank_allocation(banks,needs,preferred=(),*,uncertain_pins=(),unwitnessed_pins=(),family_preferences=None,family_demands=None):
     """Use real exclusive-bank capacity before optimizing physical lane order."""
     sides=[s for s in ('N','E','S','W') if s in banks];families=list(needs)
     flat=[pin for side in sides for pin in banks[side]]
@@ -95,25 +95,41 @@ def bank_allocation(banks,needs,preferred=(),*,uncertain_pins=(),unwitnessed_pin
     unwitnessed=set(unwitnessed_pins)
     if unwitnessed-set(flat):raise ValueError('Unknown unwitnessed GPIO')
     banks={side:sorted(banks[side],key=lambda pin:(pin in uncertain,pin in unwitnessed)) for side in sides}
+    family_preferences = family_preferences or {}
+    if set(family_preferences) - set(needs) or any(set(v) - {'N','E','S','W'} for v in family_preferences.values()):
+        raise ValueError('Invalid per-family bank preference')
+    demands = family_demands or {}
+    if set(demands) - set(needs) or any(set(v) - {'N','E','S','W'} or
+            any(type(count) is not int or count < 0 for count in v.values()) or
+            sum(v.values()) > needs[family] for family,v in demands.items()):
+        raise ValueError('Invalid directional matrix demand')
+    unavailable = sum(count for side_counts in demands.values() for side,count in side_counts.items() if side not in sides)
     best=None;answer=None
-    def visit(i,left,chosen,unproven,missed,groups,side_cost):
+    def visit(i,left,chosen,unproven,missed,deficit,family_cost,groups,side_cost):
         nonlocal best,answer
-        if best is not None and (unproven,missed,groups,side_cost)>best[:4]:return
+        score = (unproven,missed,deficit,family_cost,groups,side_cost)
+        if best is not None and score > best[:len(score)]:return
         if sum(left.values())>sum(len(banks[s]) for s in sides[i:]):return
         if i==len(sides):
             if any(left.values()):return
-            score=(unproven,missed,groups,side_cost,repr(chosen))
+            score=(*score,repr(chosen))
             if best is None or score<best:
                 best=score;answer={f:[] for f in families}
                 for side,f,count in chosen:
                     if f is not None:answer[f].extend(banks[side][:count])
             return
-        side=sides[i];visit(i+1,left,chosen+[(side,None,0)],unproven,missed,groups,side_cost)
+        side=sides[i]
+        demand = {f: counts.get(side,0) for f,counts in demands.items()}
+        side_demand = sum(demand.values())
+        visit(i+1,left,chosen+[(side,None,0)],unproven,missed,deficit+side_demand,family_cost,groups,side_cost)
         penalty=0 if side in preferred else 1
         for f in families:
             for count in range(1,min(left[f],len(banks[side]))+1):
-                visit(i+1,{**left,f:left[f]-count},chosen+[(side,f,count)],unproven+sum(g in uncertain for g in banks[side][:count]),missed+sum(g in unwitnessed for g in banks[side][:count]),groups+1,side_cost+count*penalty)
-    visit(0,dict(needs),[],0,0,0,0)
+                visit(i+1,{**left,f:left[f]-count},chosen+[(side,f,count)],unproven+sum(g in uncertain for g in banks[side][:count]),missed+sum(g in unwitnessed for g in banks[side][:count]),
+                      deficit+side_demand-min(count,demand.get(f,0)),
+                      family_cost+count*int(f in family_preferences and side not in family_preferences[f]),
+                      groups+1,side_cost+count*penalty)
+    visit(0,dict(needs),[],0,0,unavailable,0,0,0)
     return answer
 
 

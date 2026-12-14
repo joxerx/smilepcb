@@ -80,6 +80,16 @@ def verify_local_closures(board,cfg,proof,*,deadline,graph=None):
     return covered
 
 
+def _launch_signals(cfg,targets):
+    """Local contacts only. Never claim the rest of an external net here."""
+    layout=cfg.get('layout',{})
+    if not layout.get('rgb') or layout.get('matrix_style')!='ordered':return set()
+    mcu=next((q for q in cfg.get('parts',()) if q.get('ref')=='U_MCU'),None)
+    if not mcu:return set()
+    return {n for n in mcu['nets'].values() if n in targets and n not in cfg['plane_nets']
+            and not n.startswith('+')}
+
+
 def prepare_controller_local(board,cfg,*,deadline):
     """Optional bounded joins; unproved attempts retain the old head obligations."""
     from smilepcb.native_worker import snapshot
@@ -89,10 +99,23 @@ def prepare_controller_local(board,cfg,*,deadline):
     try:
         if stop-start<=3:raise TimeoutError('No local-controller planning/proof allowance')
         targets=local_targets(board,cfg)
-        router=LocalRouter(board,deadline=stop-3,compact=True,track_width_nm=board.GetDesignSettings().m_TrackMinWidth or 150000)
-        required=set().union(*targets.values()) if targets else set()
-        result['connections']=route_components(board,router,set(targets),required_pad_ids=required) if required else 0
-        result['graph']=getattr(router,'graph_diagnostic',{})
+        leads=_launch_signals(cfg,targets)
+        if leads:stop=min(deadline-3,start+40)
+        for selected,step in ((leads,125000),(set(targets)-leads,250000)):
+            if not selected:continue
+            limit=min(stop-3,start+27) if selected==leads else stop-3
+            router=LocalRouter(board,deadline=limit,compact=True,track_width_nm=board.GetDesignSettings().m_TrackMinWidth or 150000)
+            if leads:
+                router.grid_step=step
+                router.heuristic_weight=4
+                router.via_cost_nm=1000000
+                router.layer_change_heuristic_nm=0
+            required=set().union(*(targets[n] for n in selected))
+            count=route_components(board,router,selected,required_pad_ids=required)
+            result['connections']+=count
+            result['graph']=getattr(router,'graph_diagnostic',{})
+            if selected==leads:
+                result['early_signals']=dict(nets=sorted(selected),grid_nm=step,connections=count,elapsed_s=time.monotonic()-start)
         closure=capture_local_closures(board,cfg,deadline=stop)
         after=snapshot(board)
         if before['footprints']!=after['footprints'] or any(after['tracks'].get(u)!=v for u,v in before['tracks'].items()):

@@ -112,7 +112,7 @@ def commit_plan(router, plan, net):
     for point in plan['vias']: router.add_via(point,net)
 
 
-def _seed_straight_row(board, net, pads, *, row_layer, domain, deadline):
+def _seed_straight_row(board, net, pads, *, row_layer, domain, deadline, pad_aligned=False):
     """Try the original whole horizontal spine and its local pad branches."""
     width=board.GetDesignSettings().m_TrackMinWidth or 150000
     report={'rows':[]}
@@ -149,6 +149,11 @@ def _seed_straight_row(board, net, pads, *, row_layer, domain, deadline):
         a=(min(q[0] for q in landings),y);b=(max(q[0] for q in landings),y)
         shape=p.SHAPE_SEGMENT(vec(a),vec(b),width);clear=router.clear(shape,row_layer,net)
         candidates.append((len(missing),abs(offset),y,a,b,branches,missing,clear))
+        if pad_aligned and offset == 0 and not missing and counts[center] == len(points) and not clear:
+            inline = axial_path(router, a, b, row_layer, net)
+            if inline is not None and len(inline['vias']) <= 2:
+                selected = (y, inline, branches, missing)
+                break
         if clear and not missing:
             selected=(y,{'paths':[([a,b],row_layer)],'vias':[],'cost':math.dist(a,b)},branches,missing);break
     if selected is None:
@@ -242,7 +247,7 @@ def _column_event_bridge(router,a,b,layer,net):
         router.deadline=old_deadline
 
 
-def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, deadline):
+def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, deadline, pad_aligned=False):
     """Seed named physical pad groups; preserve every pre-existing object.
 
     Rows first try one global horizontal lane, with inline layer bridges.
@@ -270,14 +275,14 @@ def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, de
         launches=None if inventory is None else (deepcopy(inventory.ports),set(inventory.resolved),set(inventory.repair_reserved))
         try:
             domain=row_domain([d.GetPosition().y for d in pads],row_key_y[net],pitch)
-            row=_seed_straight_row(board,net,pads,row_layer=row_layer,domain=domain,deadline=deadline)
+            row=_seed_straight_row(board,net,pads,row_layer=row_layer,domain=domain,deadline=deadline,pad_aligned=pad_aligned)
             if not row['complete'] and time.monotonic()<deadline:
                 # The failed straight attempt has removed its copper. Its
                 # speculative source retirements must not enter a new world.
                 if inventory is not None:
                     inventory.ports,inventory.resolved,inventory.repair_reserved=deepcopy(launches)
                 from .row_clusters import route_row_clusters
-                fallback=route_row_clusters(board,net,pads,row_layer=row_layer,domain=domain,deadline=deadline)
+                fallback=route_row_clusters(board,net,pads,row_layer=row_layer,domain=domain,deadline=deadline,pad_aligned=pad_aligned)
                 if fallback is not None:row=fallback
             if row['complete']:protected.extend(row['object_ids'])
             report['rows'].append(row)
@@ -430,7 +435,8 @@ def build_field(board,cfg,*,row_layer,column_layer,deadline):
             if family=='rows':row_key_y[pad.GetNetname()].append(fps['SW'+str(key['id'])].GetPosition().y)
             for d in pads:required[d.m_Uuid.AsString()]=(family,d.GetNetname())
     try:
-        report=_seed_groups(board,rows=groups['rows'],columns=groups['columns'],row_key_y=row_key_y,row_layer=row_layer,column_layer=column_layer,deadline=deadline-10)
+        report=_seed_groups(board,rows=groups['rows'],columns=groups['columns'],row_key_y=row_key_y,row_layer=row_layer,column_layer=column_layer,deadline=deadline-10,
+                            pad_aligned=cfg['layout'].get('matrix_style') == 'ordered')
         graph=copper_graph(board,set(phases['rows']+phases['columns']),deadline);found=defaultdict(set);covered=set()
         for i,node in enumerate(graph['nodes']):
             uid=node['item'].m_Uuid.AsString()

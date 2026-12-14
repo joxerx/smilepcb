@@ -309,9 +309,13 @@ def prepare_unified_sources(board,cfg,*,controller_refs,matrix_nets,local_closed
         # leaves the rest of the SAME preparation deadline to fallback.
         source_stop=deadline-20;stock_stop=min(source_stop,time.monotonic()+35);_check(stock_stop)
         before=_proof_tools().snapshot(board)
+        rails = {cfg['mcu_gpio_pads'][gpio]:arm['x']
+                 for arm in cfg.get('field_runways',{}).get('arms',{}).values()
+                 for gpio in arm['pins']}
         source=route_controller_ports(board,controller_refs=controller_refs,mcu_refs={'U_MCU'},plane_nets=cfg['plane_nets'],
             usb_nets={'USB_DM','USB_DP'},include_nets=outstanding,access_mode='prefer_same_layer',continuation_nm=500000,
             deadline=stock_stop,clearance_nm=max(board.GetDesignSettings().m_MinClearance,173000),
+            **({'column_rails':rails} if rails else {}),
             coherent_via_banks=coherent_via_banks,exit_bounds_nm={'U_MCU':exit_bounds_nm} if exit_bounds_nm is not None else None)
         if not source['accepted']:
             from .generation import current_generation_profile
@@ -319,6 +323,7 @@ def prepare_unified_sources(board,cfg,*,controller_refs,matrix_nets,local_closed
                 from .controller_escape import route_controller_escapes
                 receipt['stock_escapes']=deepcopy(source)
                 source=route_controller_escapes(board,controller_refs=controller_refs,mcu_refs={'U_MCU'},include_nets=outstanding,
+                    **({'column_rails':rails} if rails else {}),
                     exit_bounds_nm={'U_MCU':exit_bounds_nm} if exit_bounds_nm is not None else None,
                     deadline=source_stop,clearance_nm=max(board.GetDesignSettings().m_MinClearance,173000))
                 if coherent_via_banks:

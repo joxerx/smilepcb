@@ -258,7 +258,7 @@ def test_escape_box_rotates_its_offset_about_the_actual_mcu_origin():
     from smilepcb.stm32.core_pose_geometry import expanded_pose_box
     baseline={'origin_nm':[10,10],'rotation_deg':90}
     pose={'origin_nm':[50,80],'rotation_deg':180}
-    assert expanded_pose_box([11,8,15,12],baseline,pose,margin_nm=2)==[46,79,54,87]
+    assert expanded_pose_box([11,8,15,12],baseline,pose,margin_nm=2)==[46,73,54,81]
 
 
 def test_spatial_overlap_uses_the_whole_escape_box_including_margin():

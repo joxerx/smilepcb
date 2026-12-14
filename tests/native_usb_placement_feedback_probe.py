@@ -44,6 +44,14 @@ def legal(g):
 
 report={}
 with generation_profile('dsn-process-v2'):
+    b,g,cfg=fixture()
+    refused = []
+    def reject_first():
+        refused.append((g.GetPosition().x,g.GetPosition().y,g.GetOrientationDegrees()))
+        return len(refused)>1
+    result=select(b,g,cfg,legal=legal,deadline=time.monotonic()+15,return_access=reject_first)
+    assert result['accepted'] and len(refused)==2 and refused[0]!=refused[1],result
+    assert any('return' in t.get('reason','') for t in result['trials'])
     for back in (False,True):
         b,g,cfg=fixture(back);before=snapshot(b)
         result=select(b,g,cfg,legal=legal,deadline=time.monotonic()+15)

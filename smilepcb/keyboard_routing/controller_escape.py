@@ -292,7 +292,40 @@ def _prove(board,before,ports,plans,fixed,deadline,clearance_nm):
     if time.monotonic()>=deadline:raise TimeoutError('Controller escape final deadline')
 
 
-def route_controller_escapes(board,*,controller_refs,mcu_refs,include_nets,exit_bounds_nm=None,
+def _try_rail(world,group,rails,proposal=None):
+    """Revalidate the common turn against live copper before adding this lane."""
+    from .grid_search import valid_plan
+    _,axis,sign=group['bank']
+    if not rails or axis!=0:return False
+    pad=group['anchor'];x=rails.get(pad.GetNumber())
+    if x is None:return False
+    a=xy(pad.GetPosition());path=proposal or [a,(x,a[1])]
+    if path[0]!=a or clean_port_path(path)!=path:return False
+    end=path[-1];net=group['net']
+    if end[1]!=path[-2][1] or (end[0]-path[-2][0])*sign<=0:return False
+    if not port_outside_bounds(end,(sign,0),group['bounds'],world.track_width):return False
+    forward=(end[0]+sign*500000,end[1])
+    region=world.path_policy
+    bounds=list(group['bounds']);bounds[2 if sign>0 else 0]=end[0]
+    bounds[1]=min(bounds[1],end[1]);bounds[3]=max(bounds[3],end[1])
+    world.path_policy=_Region(tuple(bounds))
+    try:
+        for face in (p.F_Cu,p.B_Cu):
+            if not pad.IsOnLayer(face):continue
+            legs=[(face,path)]
+            if not valid_plan(world,legs,[],net):continue
+            segment=p.SHAPE_SEGMENT(vec(end),vec(forward),max(p.FromMM(.2),world.track_width))
+            if not world.clear(segment,face,net):continue
+            world.last_search={'reason':'joint_column_rail' if proposal else 'direct_column_rail','expanded':0}
+            world.last_plan={'legs':legs,'vias':[],'exit_nm':end,'exit_layer':face}
+            world.add_path(path,face,net)
+            return True
+    finally:
+        world.path_policy=region
+    return False
+
+
+def route_controller_escapes(board,*,controller_refs,mcu_refs,include_nets,exit_bounds_nm=None,column_rails=None,
                              deadline,clearance_nm=173000,search_budget_s=10,max_ripups=8):
     """Route every selected source group or restore the exact entry board.
 
@@ -322,6 +355,12 @@ def route_controller_escapes(board,*,controller_refs,mcu_refs,include_nets,exit_
         world=_EscapeRouter(board,deadline=routing_stop,bounds=all_bounds,necks=(),routed=routed,
                             clearance_nm=clearance_nm,search_budget_s=search_budget_s)
         necks,scarcity=_launches(world,groups,routing_stop)
+        extensions={}
+        if column_rails:
+            from .bank_extension import plan_banks
+            world.necks=necks
+            extensions=plan_banks(world,groups,column_rails,board,min(routing_stop,time.monotonic()+6))
+            result['bank_extensions']={groups[k]['net']:v for k,v in extensions.items()}
         result['selected_necks']=[{k:v for k,v in q.items() if k!='shape'} for q in necks]
         result.update(groups=len(groups),generation_profile=world.generation.name,track_width_nm=world.track_width,
                       effective_clearance_nm=world.minimum_clearance,net_clearances_nm=dict(world.net_clearances))
@@ -346,7 +385,9 @@ def route_controller_escapes(board,*,controller_refs,mcu_refs,include_nets,exit_
                                          continuation_width_nm=max(p.FromMM(.2),world.track_width))
                     remaining_expansions-=world.last_search['expanded'];owner_hits.update(world.hits)
                     return okay
-                okay=attempt_search()
+                okay=(column_rails and attempts[owner]==1 and
+                      ((owner in extensions and _try_rail(world,group,column_rails,extensions[owner]))
+                       or _try_rail(world,group,column_rails))) or attempt_search()
                 neck_hits=[(uid,count) for uid,count in owner_hits.most_common() if uid.startswith('neck:') and count>0]
                 remaining=owner_search_cutoff-time.monotonic()
                 if not okay and neck_hits and remaining>0 and remaining_expansions>0:

@@ -10,7 +10,7 @@ ROW_PINS = ('B0', 'B1', 'B2', 'B10', 'B11', 'B12', 'B13', 'B14')
 COL_PINS = ('A0', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7',
             'A15', 'B3', 'B4', 'B5', 'B6', 'B7', 'B13', 'B14',
             'B15', 'C13', 'C14', 'C15', 'F0')
-WIDTHS = {Decimal(str(v)) for v in (1, 1.25, 1.5, 1.75, 2, 2.25, 2.75, 6.25)}
+WIDTHS = {Decimal(str(v)) for v in (1, 1.25, 1.5, 1.75, 2, 2.25, 2.75, 3, 6.25)}
 
 
 def mm(value):
@@ -20,16 +20,18 @@ def mm(value):
     return float(nm / 1000000)
 
 
-def parse_layout(kle_text, configuration):
+def parse_layout(kle_text, configuration, *, matrix_style="standard"):
     """Preserve serialized identity; derive sparse matrix cells without a sidecar."""
+    if matrix_style not in ('standard', 'ordered'):
+        raise ValueError('Unknown matrix style')
     with localcontext(Context(prec=32)):
         try:
-            return _parse(kle_text, configuration)
+            return _parse(kle_text, configuration, matrix_style)
         except DecimalException as error:
             raise ValueError('Unsupported coordinate precision') from error
 
 
-def _parse(text, config):
+def _parse(text, config, matrix_style):
     if not isinstance(config, dict) or set(config) != {'schema', 'name', 'profile', 'keycodes', 'rgb'}:
         raise ValueError('Configuration requires schema, name, profile, keycodes and rgb')
     if type(config['schema']) is not int or config['schema'] != 1 or config['profile'] != PROFILE:
@@ -115,7 +117,7 @@ def _parse(text, config):
                      'label': label, 'keycode': codes[index]})
     nr = row_index
     from .keyboard_matrix import align_matrix_columns
-    nc = align_matrix_columns(keys,nr)
+    nc = align_matrix_columns(keys,nr,ordered=matrix_style == "ordered")
     if nr > len(ROW_PINS): raise ValueError('Too many electrical rows')
     row_pins = list(ROW_PINS[:nr])
     columns = [pin for pin in COL_PINS if pin not in row_pins]
@@ -124,7 +126,8 @@ def _parse(text, config):
     height = max(Decimal(str(k['position_u'][1])) + Decimal(str(k['size_u'][1])) for k in keys)
     chain = [k['id'] for r in range(nr) for k in sorted(
         (k for k in keys if k['matrix'][0] == r), key=lambda k: k['center_mm'][0], reverse=bool(r % 2))]
-    return {'name': config['name'], 'profile': PROFILE, 'rgb': config['rgb'], 'keys': keys,
+    return {**({'matrix_style': matrix_style} if matrix_style != 'standard' else {}),
+            'name': config['name'], 'profile': PROFILE, 'rgb': config['rgb'], 'keys': keys,
             'rows': nr, 'cols': nc, 'size_mm': [mm(width), mm(height)], 'rgb_order': chain,
             'gpio': {'rows': row_pins, 'cols': columns[:nc], 'rgb_data': 'B8', 'rgb_enable': 'B9',
                      'rgb_output_enable': 'F1'},

@@ -34,6 +34,7 @@ def place_diodes(board, cfg):
     movable = {f'D{k["id"]}' for k in cfg['layout']['keys']}
     fixed = [f for ref,f in fps.items() if ref not in movable]
     report = {}
+    ordered = cfg['layout'].get('matrix_style') == 'ordered'
     def close(a,b,gap):
         aa,bb = a.BBox(),b.BBox()
         return (aa.GetLeft() <= bb.GetRight()+gap and aa.GetRight()+gap >= bb.GetLeft()
@@ -48,7 +49,10 @@ def place_diodes(board, cfg):
         candidates += [(dx/2,dy/2) for dy in range(-17,18,2) for dx in range(-17,18,2)]
         candidates.sort(key=lambda xy:math.dist(xy,(4,-9)))
         selected = None
-        for dx,dy in candidates:
+        legacy_angle = fp.GetOrientationDegrees()
+        oriented = [(dx, dy, 90 if dy < 0 else -90) for dx, dy in candidates] if ordered else []
+        for dx,dy,angle in [*oriented, *((dx, dy, legacy_angle) for dx, dy in candidates)]:
+            fp.SetOrientationDegrees(angle)
             xy = [key['center_mm'][0]+dx,key['center_mm'][1]+dy]
             if not (-.5<=xy[0]<=cfg['layout']['size_mm'][0]+.5 and -.5<=xy[1]<=cfg['layout']['size_mm'][1]+.5): continue
             fp.SetPosition(w.point(xy))

@@ -4,14 +4,18 @@ import statistics
 import time
 
 
-def physical_clusters(pads):
+def physical_clusters(pads, *, clear_span=None):
     pads=sorted(pads,key=lambda d:(d.GetPosition().x,d.GetPosition().y))
     if not pads:return []
     gaps=[b.GetPosition().x-a.GetPosition().x for a,b in zip(pads,pads[1:]) if b.GetPosition().x>a.GetPosition().x]
     if not gaps:return [pads]
     pitch=statistics.median(gaps);groups=[[pads[0]]]
     for a,b in zip(pads,pads[1:]):
-        if b.GetPosition().x-a.GetPosition().x>1.5*pitch or abs(b.GetPosition().y-a.GetPosition().y)>pitch/4:
+        a_pos,b_pos = a.GetPosition(),b.GetPosition()
+        separated = b_pos.x-a_pos.x > 1.5*pitch or abs(b_pos.y-a_pos.y) > pitch/4
+        blocked = (clear_span is not None and a_pos.y == b_pos.y and a_pos.x != b_pos.x and
+                   not clear_span((a_pos.x,a_pos.y),(b_pos.x,b_pos.y)))
+        if separated or blocked:
             groups.append([])
         groups[-1].append(b)
     return groups
@@ -34,17 +38,26 @@ def _link_metrics(shapes):
     return {'length_nm':round(length),'via_count':vias,'bend_counts_degrees':turns}
 
 
-def route_row_clusters(board,net,pads,*,row_layer,domain,deadline):
+def route_row_clusters(board,net,pads,*,row_layer,domain,deadline,pad_aligned=False):
     """Plan once within the caller's row transaction and absolute deadline.
 
     Reports describe construction geometry. Final field receipts independently
     capture current live ownership after any permitted pre-receipt hygiene.
     """
-    groups=physical_clusters(pads)
-    if len(groups)<2 or time.monotonic()>=deadline:return None
+    if time.monotonic()>=deadline:return None
     from smilepcb.native_worker import p,snapshot
     from .field import _seed_straight_row
-    from .local_router import xy,vec
+    from .local_router import LocalRouter,xy,vec
+    clear_span = None
+    if pad_aligned:
+        width=board.GetDesignSettings().m_TrackMinWidth or 150000
+        router=LocalRouter(board,deadline=deadline,compact=True,track_width_nm=width)
+        def clear_span(a,b):
+            ys = (a[1]+offset for offset in range(-3_000_000,3_000_001,500_000))
+            return any(router.clear(p.SHAPE_SEGMENT(vec((a[0],y)),vec((b[0],y)),width),row_layer,net)
+                       for y in ys if domain[0] <= y <= domain[1])
+    groups=physical_clusters(pads,clear_span=clear_span)
+    if len(groups)<2 or time.monotonic()>=deadline:return None
     from .matrix import KeyboardRouter
     from .native_graph import copper_graph,Endpoint
     before=snapshot(board);trunks=set();access=set();links=set();contacts=[]
@@ -60,7 +73,7 @@ def route_row_clusters(board,net,pads,*,row_layer,domain,deadline):
         pad_ids=[d.m_Uuid.AsString() for d in group]
         if len(group)==1:
             row={'complete':True,'singleton':True,'object_ids':[],'trunk_ids':[],'access_ids':[],'pad_count':1}
-        else:row=_seed_straight_row(board,net,group,row_layer=row_layer,domain=domain,deadline=deadline)
+        else:row=_seed_straight_row(board,net,group,row_layer=row_layer,domain=domain,deadline=deadline,pad_aligned=pad_aligned)
         result['spines'].append(dict(row,index=index,pad_ids=pad_ids))
         if not row['complete']:return dict(result,reason='Cluster straight spine or pad access failed')
         trunks.update(row['trunk_ids']);access.update(set(row['object_ids'])-set(row['trunk_ids']))
@@ -92,7 +105,16 @@ def route_row_clusters(board,net,pads,*,row_layer,domain,deadline):
             track_width_nm=board.GetDesignSettings().m_TrackMinWidth or 150000)
         router.grid_step=250000;router.connection_budget_s=2;router.heuristic_weight=3
         router.refresh_interfaces(graph_now())
-        found=router.connect(Endpoint(a[0],a[1],net),Endpoint(b[0],b[1],net))
+        start, target = Endpoint(a[0],a[1],net), Endpoint(b[0],b[1],net)
+        found=router.connect(start,target)
+        if not found and pad_aligned and time.monotonic()<deadline:
+            # Long links can consume the local attempt enumerating pad escapes.
+            # A coarser grid tries a full detour with the same reservations.
+            router.deadline=min(deadline,time.monotonic()+4)
+            router.grid_only=True
+            router.grid_step=500000
+            router.search_budget_s=4
+            found=router.connect(start,target)
         current=snapshot(board);added=set(current['tracks'])-set(mark['tracks'])
         if any(current['tracks'].get(u)!=v for u,v in mark['tracks'].items()):raise ValueError('Row link changed retained copper')
         shapes={u:current['tracks'][u] for u in added}

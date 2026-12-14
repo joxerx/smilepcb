@@ -1,11 +1,11 @@
 """Physical MCU-pad-anchored feeder bodies and deterministic bank cohorts."""
-from collections import Counter,defaultdict
+from collections import Counter
 import math,time
 from smilepcb.native_worker import p
 from .local_router import vec,LocalRouter
 from .source_pad_star import owned_pad_stubs
 from .cross_layer_polish import extract_spanning_chains
-from .bundle_window import slice_legs,first_exit_distance
+from .bundle_window import first_exit_distance, slice_legs, window_groups
 from .follow_geometry import simplify
 
 
@@ -64,17 +64,3 @@ def inventory_windows(board,nets,*,mcu_ref,bounds,protected_ids,deadline,deferre
             stubs=owned_pad_stubs(board,pad,row['ids'],protected_ids,oracle)
             row['terminal_stub_ids']=sorted(stubs);row['ids']=sorted(set(row['ids'])|stubs)
     return sorted(selected.values(),key=lambda q:(q['heading'],q['pad_position'],q['net'])),dict(chains=len(rows),eligible_nets=len(selected),owned_source_stubs=sum(len(q['terminal_stub_ids']) for q in selected.values()),skipped=dict(skipped))
-
-
-def window_groups(rows):
-    banks=defaultdict(list)
-    for row in rows:banks[tuple(row['heading']),row['width']].append(row)
-    out=[];seen=set()
-    for (heading,width),bank in sorted(banks.items()):
-        normal=(-heading[1],heading[0]);bank.sort(key=lambda q:(sum(q['pad_position'][i]*normal[i] for i in (0,1)),q['net']))
-        proposals=[bank[i:i+6] for i in range(0,len(bank),6)]+[bank[i:i+2] for i in range(len(bank)-1)]
-        for group in proposals:
-            if len(group)<2:continue
-            key=tuple(sorted(q['net'] for q in group))
-            if key not in seen:seen.add(key);out.append(group)
-    return sorted(out,key=lambda g:(-len(g),tuple(q['pad_position'] for q in g)))

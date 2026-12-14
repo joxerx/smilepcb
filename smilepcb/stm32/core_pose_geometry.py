@@ -24,8 +24,9 @@ def _pose(value):
 
 
 def _turn(point, angle):
+    """Rotate by a cardinal KiCad angle on the Y-down board canvas."""
     x, y = point
-    return ((x, y), (-y, x), (-x, -y), (y, -x))[angle//90]
+    return ((x, y), (y, -x), (-x, -y), (-y, x))[(angle%360)//90]
 
 
 def _bank(value):
@@ -176,7 +177,7 @@ def _balanced_metrics(value):
     headroom, adverse = value['bank_headroom_nm'], value.get('adverse_departures', 0)
     if type(headroom) is not int or type(adverse) is not int or adverse < 0:
         raise ValueError('Signed integer bank headroom and nonnegative target cost required')
-    return (*(-v for v in sorted(spaces.values())), -headroom, adverse)
+    return (*value.get('matrix_bank_fit', ()), *(-v for v in sorted(spaces.values())), -headroom, adverse)
 
 
 def balanced_pose_search(bounds_nm, baseline, *, coarse_step_nm, min_step_nm, oracle,
@@ -236,7 +237,7 @@ def balanced_pose_search(bounds_nm, baseline, *, coarse_step_nm, min_step_nm, or
                 json.dumps(value, allow_nan=False)
                 if not isinstance(value, dict) or type(value.get('legal')) is not bool:
                     raise ValueError('Oracle legal must be a literal boolean')
-                for key in ('side_space_nm', 'bank_headroom_nm', 'adverse_departures'):
+                for key in ('side_space_nm', 'bank_headroom_nm', 'adverse_departures', 'matrix_bank_fit'):
                     if key in value:
                         row[key] = deepcopy(value[key])
                 row.update(legal=value['legal'], status='legal' if value['legal'] else 'illegal')

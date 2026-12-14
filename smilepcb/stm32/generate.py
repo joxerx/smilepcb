@@ -101,7 +101,8 @@ def _execute(kle_file,config_file,tools_file,output,controller_source,args):
     if any(p.is_symlink() or not p.is_file() or p.stat().st_size>65536 for p in (kle_file,config_file)):
         raise ValueError('Layout inputs must be bounded regular JSON files')
     input_bytes={'layout.kle.json':kle_file.read_bytes(),'keyboard.json':config_file.read_bytes()}
-    layout=parse_layout(input_bytes['layout.kle.json'].decode('utf-8'),json.loads(input_bytes['keyboard.json']))
+    layout=parse_layout(input_bytes['layout.kle.json'].decode('utf-8'),json.loads(input_bytes['keyboard.json']),
+                        matrix_style=getattr(args, 'matrix_style', 'standard'))
     from smilepcb.keyboard_process import process_rules
     from smilepcb.routing_quality import quality_profile
     process_rules(args.process_profile);quality_profile(args.routing_quality)
@@ -139,18 +140,35 @@ def _execute(kle_file,config_file,tools_file,output,controller_source,args):
 
 def generate_keyboard(kle_file,config_file,tools_file,output,*,controller_source,
                       process_profile='fr4-2l-1oz-0p5-0p2',routing_quality='turns',
-                      completion_budget_s=3600,placement_attempts=8,placement_budget_s=220,coherent_via_banks=False,unified_controller_plan=False,component_corridors=False,usb_max_length_nm=...):
+                      completion_budget_s=3600,placement_attempts=8,placement_budget_s=220,coherent_via_banks=False,unified_controller_plan=False,component_corridors=False,usb_max_length_nm=...,matrix_style="standard"):
     """Generate from supported user KLE/config; accept only final native/QMK proof."""
     if type(coherent_via_banks) is not bool:raise ValueError('Coherent via banks must be boolean')
     if type(unified_controller_plan) is not bool:raise ValueError('Unified controller plan must be boolean')
     if type(component_corridors) is not bool:raise ValueError('Component corridors must be boolean')
     if component_corridors and not unified_controller_plan:raise ValueError('Component corridors require unified controller planning')
     usb_max_length_nm=resolve_usb_max_length_nm(usb_max_length_nm)
-    args=SimpleNamespace(component_corridors=component_corridors,usb_max_length_nm=usb_max_length_nm,unified_controller_plan=unified_controller_plan,coherent_via_banks=coherent_via_banks,native_staged=True,process_profile=process_profile,routing_quality=routing_quality,
+    args=SimpleNamespace(matrix_style=matrix_style,component_corridors=component_corridors,usb_max_length_nm=usb_max_length_nm,unified_controller_plan=unified_controller_plan,coherent_via_banks=coherent_via_banks,native_staged=True,process_profile=process_profile,routing_quality=routing_quality,
         completion_budget_s=completion_budget_s,placement_attempts=placement_attempts,placement_budget_s=placement_budget_s,
         preserve_core_routing=False,optimize_matrix_gpio=True,stop_after_placement=False,
         joint_controller=False,joint_board=False,with_fanout=False,routing_candidates=1)
     return _execute(kle_file,config_file,tools_file,output,controller_source,args)
+
+
+def _prefer_front(cfg, *, coherent=False):
+    """For wide ordered banks, try the row-tap face before crossing column trunks."""
+    layout = (cfg or {}).get('layout', {})
+    if not layout.get('rgb') or layout.get('matrix_style') != 'ordered':
+        return False
+    field = [part for part in cfg.get('parts', ()) if part.get('region') in ('matrix', 'rgb')]
+    if coherent and layout.get('cols', 0) > layout.get('rows', 0):
+        # A horizontal escape is parallel to rows. Use a one-sided row field
+        # only as an ordering hint; the native pad graph picks the actual layers.
+        rows = {part.get('side') for part in field if part.get('region') == 'matrix'
+                and any(net.startswith('ROW') for net in part.get('nets', {}).values() if net)}
+        if len(rows) == 1 and rows <= {'F.Cu', 'B.Cu'}:
+            return 'F.Cu' in rows
+    faces = [part.get('side') for part in field]
+    return faces.count('B.Cu') > faces.count('F.Cu')
 
 
 def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files,source_hashes,input_hashes,tools):
@@ -195,7 +213,11 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
     batch=out/'layouts';batch.mkdir()
     accepted=None;rejected={False:[],True:[]};attempts=[];routed=[];base_angle=None
     for index in range(args.placement_attempts):
-        mirror=bool(index//4) if args.routing_candidates>1 else bool(index%2);attempt=out/('placement-'+str(index));project=attempt/'project';project.mkdir(parents=True)
+        mirror=bool(index//4) if args.routing_candidates>1 else bool(index%2)
+        if args.routing_candidates==1 and args.placement_attempts>1 and _prefer_front(
+                raw_cfg, coherent=getattr(args, 'coherent_via_banks', False)):
+            mirror = not mirror
+        attempt=out/('placement-'+str(index));project=attempt/'project';project.mkdir(parents=True)
         cfg=deepcopy(raw_cfg) if raw_cfg is not None else design(parse_layout((inputs/'layout.kle.json').read_text(),json.loads((inputs/'keyboard.json').read_text())),controller_origin_mm=(0,0))
         cfg['controller_recipe']={'name':'Le Chiffre STM32F072 local core','donor_commit':'57f64495c4b6dca1566b8ddbd464849c4023a56f','tile_sha256':digest(core_file),'tile_variant':normalized,'status':'experimental'}
         if module_project is not None:
@@ -275,7 +297,9 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
     if checks['erc']['severity'] or checks['drc']['severity'].get('error') or checks['drc']['schematic_parity']:
         (out/'failure.json').write_text(json.dumps({'complete':False,'stage':'post-router native rules','checks':checks},indent=2)+'\n')
         raise ValueError('Native post-router errors must be resolved before completion/firmware work')
-    stage('complete',[sys.executable,str(scripts/'complete.py'),args.tools,'routed','finished',fixture,'--budget-s',str(args.completion_budget_s),'--routing-quality',args.routing_quality]+(['--generation-profile',STAGED_GENERATION_PROFILE] if args.native_staged else []),args.completion_budget_s+180)
+    stage('complete',[sys.executable,str(scripts/'complete.py'),args.tools,'routed','finished',fixture,'--budget-s',str(args.completion_budget_s),'--routing-quality',args.routing_quality]+(['--generation-profile',STAGED_GENERATION_PROFILE] if args.native_staged else [])+
+          (['--reflow-banks'] if args.native_staged and getattr(args,'coherent_via_banks',False)
+           and getattr(args,'matrix_style','standard')=='ordered' else []),args.completion_budget_s+180)
     result=json.loads((out/'finished/result.json').read_text())
     if args.native_staged and result.get('generation_profile')!=STAGED_GENERATION_PROFILE:
         raise ValueError('Completion generation profile differs from requested policy')

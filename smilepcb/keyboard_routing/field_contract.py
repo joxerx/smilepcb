@@ -191,7 +191,7 @@ def guarded(request,operation):
             generated_ids=request.get('generated_ids',()),protected_ids=hard)
         selected=reported_ids(request['findings']);before=snapshot(entry)
         checked={**request,'protected_ids':sorted(set(request.get('protected_ids',()))|
-            set(contract['tracks'])|set(expected['prerequisite_tracks'])|(sources&before['tracks'].keys()))}
+            set(expected['tracks'])|set(expected['prerequisite_tracks'])|(sources&before['tracks'].keys()))}
         try:
             result=operation(checked)
             candidate=p.LoadBoard(str(path));after=snapshot(candidate)
@@ -205,6 +205,7 @@ def guarded(request,operation):
             raise
         result['matrix_field_preserved']=True
         result['retired_prerequisite_tail_ids']=sorted(selected&set(contract.get('prerequisite_tracks',{})))
+        result['retired_access_tail_ids']=sorted(selected&set(contract['tracks']))
         return result
     checked={**request,'protected_ids':sorted(set(request.get('protected_ids',()))|set(ids))}
     try:

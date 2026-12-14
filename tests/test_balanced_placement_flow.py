@@ -152,3 +152,18 @@ def test_without_failed_regions_the_existing_first_choice_does_not_change(monkey
     pose,report=native.balance_packed_core(board,cfg,[NS(m_Uuid=NS(AsString=lambda:'core'))],baseline,
         deadline=time.monotonic()+5,legal=lambda items:True,allowed_rotations=(90,))
     assert pose==near and report['failed_neighborhoods_nm']==[]
+
+
+def test_final_admission_keeps_ordered_matrix_bank_fit(monkeypatch):
+    board,cfg,baseline,_ = scene(monkeypatch)
+    cfg['layout']['matrix_style'] = 'ordered'
+    # The mechanically roomiest pose is near the centre of this search space.
+    # Its left bank cannot carry the test matrix; that cost must survive the
+    # shortlist and final native admission, including per-angle leaders.
+    cutoff = 275_000
+    monkeypatch.setattr(native,'_lateral_matrix_fit',lambda *args:
+        lambda pose,spaces: (int(pose['origin_nm'][0] > cutoff),))
+    pose,report = native.balance_packed_core(board,cfg,[NS(m_Uuid=NS(AsString=lambda:'core'))],
+        baseline,deadline=time.monotonic()+5,legal=lambda items: True)
+    assert pose['origin_nm'][0] <= cutoff
+    assert report['selected_metrics']['matrix_bank_fit'] == (0,)

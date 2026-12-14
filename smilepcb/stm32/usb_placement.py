@@ -101,7 +101,7 @@ def verify_prepared_usb(board, prepared, *, deadline, max_length_nm=...):
     return prepared
 
 
-def select_usb_placement(board, connector, cfg, *, preferred_nm, legal, deadline, fixed_pose=None, max_length_nm=...):
+def select_usb_placement(board, connector, cfg, *, preferred_nm, legal, deadline, fixed_pose=None, max_length_nm=..., return_access=None):
     """Keep a proved pair; otherwise restore the entry pose and copper exactly.
 
     ``legal`` is the placement worker's native board/courtyard/pad/hole check,
@@ -153,6 +153,14 @@ def select_usb_placement(board, connector, cfg, *, preferred_nm, legal, deadline
                 restore()
                 continue
             after = snapshot(board)
+            if return_access is not None:
+                available = return_access()
+                if snapshot(board) != after:
+                    raise ValueError('USB return probe changed saved copper or footprints')
+                if not available:
+                    trial.update(accepted=False,reason='No joint controller return access')
+                    restore()
+                    continue
             if any(after['footprints'].get(u) != s for u,s in before['footprints'].items() if u != uid) or any(after['tracks'].get(u) != s for u,s in before['tracks'].items()):
                 raise ValueError('USB placement changed fixed source geometry')
             selected = _pose(connector, board)

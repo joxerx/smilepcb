@@ -1,6 +1,7 @@
 """Local-only stdio MCP adapter. A fixed workspace bounds every tool path."""
 import argparse
 from pathlib import Path
+from typing import Literal
 
 from mcp.server.fastmcp import FastMCP
 
@@ -19,17 +20,20 @@ def build_server(workspace):
     async def generate_keyboard(kle: str,config: str,tools: str,output: str,controller_source: str,
                                 process_profile: str='fr4-2l-1oz-0p5-0p2',routing_quality: str='turns',
                                 completion_budget_s: int=3600,placement_attempts: int=8,placement_budget_s: int=220,usb_max_length_nm: int | None=20_000_000,
-                                coherent_via_banks: bool=False,unified_controller_plan: bool=False,component_corridors: bool=False) -> dict:
+                                coherent_via_banks: bool=False,unified_controller_plan: bool=False,component_corridors: bool=False,
+                                matrix_style: Literal['standard', 'ordered']='standard') -> dict:
         """Build a new supported STM32 keyboard from explicit workspace KLE/config.
 
-        The pinned public donor must already be provisioned. Output must be new;
+        Use matrix_style="ordered" and coherent_via_banks=True to request lateral bundles.
+        The pinned public donor must already be provisioned. Output must be new and
         one heavy job runs at a time. Cancellation stops the owned native job.
         Complete acceptance requires native checks, connectivity and matching QMK.
         """
         return await jobs.generate(dict(kle=kle,config=config,tools=tools,output=output,
             controller_source=controller_source,process_profile=process_profile,routing_quality=routing_quality,
             completion_budget_s=completion_budget_s,placement_attempts=placement_attempts,placement_budget_s=placement_budget_s,
-            usb_max_length_nm=usb_max_length_nm,coherent_via_banks=coherent_via_banks,unified_controller_plan=unified_controller_plan,component_corridors=component_corridors))
+            usb_max_length_nm=usb_max_length_nm,coherent_via_banks=coherent_via_banks,unified_controller_plan=unified_controller_plan,component_corridors=component_corridors,
+            matrix_style=matrix_style))
 
     @server.tool(annotations={"readOnlyHint": True})
     async def inspect(project: str) -> dict:

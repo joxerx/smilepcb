@@ -269,3 +269,9 @@ def test_search_pose_uses_available_minimum_whole_core_halo_and_validates_dimens
     zero=deepcopy(pose);zero['diagnostics']['side_space_nm']['left']=0
     assert native._core_envelope_halos(features,depth_nm=native._available_halo_radius(zero))[0]['box']==[0,0,10,20]
     with pytest.raises(ValueError):native.assembly_controls({'_core_envelope_radius_nm':True})
+
+
+def test_quarter_turn_matches_kicad_board_coordinates():
+    # KiCad's +90° maps an east-facing pad north on the y-down PCB canvas.
+    features = [{'box':[10,1,12,3]}]
+    assert native._transform_features(features,[0,0],0,[100,100],90)[0]['box'] == [101,88,103,90]

@@ -26,7 +26,9 @@ def main():
     build.add_argument('--controller-source',required=True,type=Path)
     build.add_argument('--component-corridors',action='store_true',help='Experimental controller-local corridors; requires --unified-controller-plan')
     build.add_argument('--unified-controller-plan',action='store_true',help='Experimental joint MCU source batch and required local closure')
-    build.add_argument('--coherent-via-banks',action='store_true',help='Experimental source preference; does not assert final coherence')
+    build.add_argument('--matrix-style', choices=('standard', 'ordered'), default='standard',
+                       help='Prefer consistent stagger, pad-aligned rows and lateral column bundles')
+    build.add_argument('--coherent-via-banks',action='store_true',help='Prefer grouped vias and try verified lateral bundles on ordered matrices')
     build.add_argument('--process-profile',default='fr4-2l-1oz-0p5-0p2',choices=('legacy-0p6-0p3','fr4-2l-1oz-0p5-0p2'))
     build.add_argument('--routing-quality',default='turns',choices=('legacy','turns'))
     build.add_argument('--completion-budget-s',type=int,default=3600)
@@ -40,6 +42,7 @@ def main():
             result = generate_keyboard(args.kle,args.config,args.tools,args.output,
                 controller_source=args.controller_source,process_profile=args.process_profile,
                 usb_max_length_nm=args.usb_max_length_nm,component_corridors=args.component_corridors,
+                matrix_style=args.matrix_style,
                 routing_quality=args.routing_quality,completion_budget_s=args.completion_budget_s,
                 placement_attempts=args.placement_attempts,placement_budget_s=args.placement_budget_s,coherent_via_banks=args.coherent_via_banks,unified_controller_plan=args.unified_controller_plan)
         except (ValueError,OSError,RuntimeError) as error:

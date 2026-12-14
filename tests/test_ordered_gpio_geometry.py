@@ -101,3 +101,22 @@ def test_witnessed_prefix_wins_equal_uncertainty_tie_and_bank_order_is_confidenc
  banks={'N':['miss'],'E':['cert0','cert1'],'W':['weak']}
  assert bank_allocation(banks,{'rows':1,'columns':2},uncertain_pins=['miss','weak'],unwitnessed_pins=['miss'])=={'rows':['weak'],'columns':['cert0','cert1']}
  assert bank_allocation({'E':['miss','weak','cert']},{'rows':3},uncertain_pins=['miss','weak'],unwitnessed_pins=['miss'])=={'rows':['cert','weak','miss']}
+
+
+def test_ordered_gpio_banks_follow_column_destinations_on_both_sides():
+    from smilepcb.controller_gpio import assign_matrix_gpio
+
+    gpios = [f'A{i}' for i in range(9)]
+    pads = {gpio: str(i+1) for i,gpio in enumerate(gpios)}
+    signals = ['r0', 'c0', 'c1', 'c2', 'c3']
+    names = signals + [f'NC_MCU_{i}' for i in range(6,10)]
+    gpio = {'rows': gpios[:1], 'cols': gpios[1:5]}
+    cfg = {'parts': [{'ref':'U_MCU','nets':dict(zip(pads.values(),names)), 'no_connect':['6','7','8','9']}],
+           'mcu_gpio_pads':pads, 'layout':{'gpio':gpio,'matrix_style':'ordered'}, 'qmk':{'matrix_pins':gpio}}
+    banks = {'N': gpios[:1], 'W': gpios[1:5], 'E': gpios[5:]}
+    locations = {g:((-10 if side=='W' else 10 if side=='E' else 0),i)
+                 for side,pins in banks.items() for i,g in enumerate(pins)}
+    targets = dict(r0=(0,0), c0=(-80,0), c1=(-60,0), c2=(60,0), c3=(80,0))
+    updated, receipt = assign_matrix_gpio(cfg,locations,targets,banks=banks,matrix_center_x=0)
+    assert [receipt['assignment'][n] in banks['W'] for n in signals[1:]] == [True,True,False,False]
+    assert updated['layout']['gpio'] == updated['qmk']['matrix_pins']

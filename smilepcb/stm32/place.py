@@ -118,12 +118,13 @@ def silkscreen_shapes(f):
   yield item.GetEffectiveShape(layer),layer
 
 def add_obstacles(f):
+ from smilepcb.stm32.field_runways import courtyard_layers
  owner=f.m_Uuid.AsString()
  for shape,layer in silkscreen_shapes(f):add_shape(shape,layer,'ink',owner=owner)
  for layer in (p.F_Cu,p.B_Cu):
-  court=f.GetCourtyard(layer)
-  if f.GetReference().startswith('STAB'):court=f.GetCourtyard(p.F_Cu)
-  if court.OutlineCount():add_shape(court,layer,'body',owner=owner)
+  for physical in courtyard_layers(f.GetReference().startswith('STAB'),layer,p.F_Cu):
+   court=f.GetCourtyard(physical)
+   if court.OutlineCount():add_shape(court,layer,'body',owner=owner)
  for d in f.Pads():
   if d.GetDrillSize().x:
    for layer in (p.F_Cu,p.B_Cu):add_shape(d.GetEffectiveHoleShape(),layer,'hole',owner=owner)
@@ -316,6 +317,22 @@ if pose:
    if t.IsOnLayer(layer):add_shape(t.GetEffectiveShape(layer),layer,'pad',t.GetNetname())
    if isinstance(t,p.PCB_VIA):add_shape(t.GetEffectiveHoleShape(),layer,'via_hole')
  fanout_rows=request.get('fanout_rows',0)
+ if (controls['assembly_only'] and module_import is None and
+     cfg['layout'].get('matrix_style')=='ordered'):
+  from smilepcb.keyboard_layout import COL_PINS,ROW_PINS
+  from smilepcb.stm32.field_runways import module_guides
+  chip=next(o for o in core if isinstance(o,p.FOOTPRINT) and o.GetReference()=='U_MCU')
+  centre=chip.GetPosition()
+  safe={cfg['mcu_gpio_pads'][k] for k in set(COL_PINS+ROW_PINS) if k in cfg['mcu_gpio_pads']}
+  points=[(d.GetPosition().x-centre.x,d.GetPosition().y-centre.y)
+          for d in chip.Pads() if d.GetNumber() in safe]
+  margin=max(rules.m_MinClearance,creation.foreign_copper_clearance_nm)+(rules.m_TrackMinWidth+1)//2
+  guides=module_guides(points,cfg['layout']['cols'],margin,min(width,height)//3)
+  result['module_guides']=guides
+  for left,top,right,bottom in guides:
+   reserve=p.SHAPE_POLY_SET();reserve.NewOutline()
+   for x,y in ((left,top),(right,top),(right,bottom),(left,bottom)):reserve.Append(centre.x+x,centre.y+y)
+   add_shape(reserve,chip.GetLayer(),'body')
  if type(fanout_rows) is not int or fanout_rows not in (0,1,2,3):
   raise ValueError('Fanout placement reservation requires zero to three via rows')
  if request.get('_core_bank_halo',False):
@@ -352,6 +369,16 @@ if pose:
    for x,y in ((left,top),(right,top),(right,bottom),(left,bottom)):reserve.Append(x,y)
    add_shape(reserve,halo['layer'],'body')
   result['bank_access_halo']={'strips':halos,'core_envelopes':envelopes,'bank_access_depth_nm':depth,'requested_radius_nm':request.get('_core_envelope_radius_nm'),'envelope_radius_nm':envelope_radius,'purpose':'bounded available-space auxiliary placement guidance; not copper'}
+  if search.get('field_runways'):
+   cfg['field_runways']=search['field_runways']
+   for arm in cfg['field_runways']['arms'].values():
+    left,right=sorted((arm['start'],arm['x']))
+    if left==right:continue
+    margin=gap+half
+    top,bottom=arm['top']-margin,arm['bottom']+margin
+    reserve=p.SHAPE_POLY_SET();reserve.NewOutline()
+    for x,y in ((left,top),(right,top),(right,bottom),(left,bottom)):reserve.Append(x,y)
+    add_shape(reserve,chip.GetLayer(),'body')
  elif fanout_rows:
   chip=next(o for o in core if isinstance(o,p.FOOTPRINT) and o.GetReference()=='U_MCU')
   boxes=[d.GetEffectiveShape(layer).BBox() for d in chip.Pads()
@@ -382,6 +409,9 @@ if pose:
             for neighbour in board.GetFootprints() if neighbour.GetReference() in placed_refs
             for d in neighbour.Pads() if d.GetNumber()]
   preferred,anchor_nets=support_signal_preference(own_pads,contacts,set(cfg['plane_nets']),preferred)
+  if cfg.get('field_runways') and not anchor_nets:
+   from smilepcb.stm32.field_runways import supply_origin
+   preferred,anchor_nets=supply_origin(own_pads,contacts,preferred)
   if part['ref']=='J_UDB' and controls['fixed_pose'] is None:
    chip=next(o for o in core if isinstance(o,p.FOOTPRINT) and o.GetReference()=='U_MCU')
    usb=[d.GetPosition() for d in chip.Pads() if d.GetNetname() in ('USB_DM','USB_DP')]
@@ -468,7 +498,20 @@ if pose:
      from smilepcb.stm32.usb_placement import select_usb_placement
      # Final supports/LEDs and imported copper are now immutable obstacles.
      rebuild_obstacles()
-     selection=select_usb_placement(board,lookup['J_UDB'],cfg,preferred_nm=supports['J_UDB']['preferred_nm'],legal=lambda f:clear([f]),deadline=min(stop-26,time.monotonic()+55),max_length_nm=request.get('usb_max_length_nm',...))
+     usb_window=70 if cfg.get('field_runways') and cfg['layout'].get('rgb') else 55
+     usb_stop=min(stop-26,time.monotonic()+usb_window)
+     def check_returns():
+      from smilepcb.keyboard_routing.power import seed_controller_returns
+      refs={q['ref'] for q in cfg['parts'] if q['region']=='controller' and not q['ref'].startswith('#')}
+      proof=seed_controller_returns(board,controller_refs=refs,plane_nets=set(cfg['plane_nets']),
+                   deadline=min(usb_stop,time.monotonic()+15),via_to_smd_clearance_nm=200000)
+      if not proof['accepted']:return False
+      additions=set(proof['added_ids'])
+      for item in list(board.GetTracks()):
+       if item.m_Uuid.AsString() in additions:board.Delete(item)
+      board.BuildConnectivity()
+      return True
+     selection=select_usb_placement(board,lookup['J_UDB'],cfg,preferred_nm=supports['J_UDB']['preferred_nm'],legal=lambda f:clear([f]),deadline=usb_stop,max_length_nm=request.get('usb_max_length_nm',...),return_access=check_returns if cfg.get('field_runways') else None)
      result['usb_placement']=selection
      if selection['accepted']:
       prepared_usb=selection['usb']

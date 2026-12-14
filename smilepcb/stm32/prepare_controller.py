@@ -142,7 +142,20 @@ def prepare(request):
                     point=getattr(edge,getter)();getattr(edge,setter)(p.VECTOR2I(point.x+(-2000000 if point.x<centre[0] else 2000000),point.y+(-2000000 if point.y<centre[1] else 2000000)))
             retained=snapshot(board);source_context=_rules(board)
             router=LocalRouter(board,deadline=min(deadline-20,time.monotonic()+55),compact=True);router.grid_step=250000;router.connection_budget_s=5;router.search_budget_s=5
-            report['source_joins']=route_components(board,router,{'+3V3','GND'},refresh_components=True,prefer_small_goal=True)
+            from smilepcb.keyboard_routing.corridor_reservations import reserve_corridors
+            guides=[]
+            if raw['layout'].get('matrix_style')=='ordered':
+                from smilepcb.keyboard_layout import COL_PINS,ROW_PINS
+                from smilepcb.stm32.field_runways import module_reservations
+                safe={raw['mcu_gpio_pads'][k] for k in set(COL_PINS+ROW_PINS) if k in raw['mcu_gpio_pads']}
+                offsets=[(d.GetPosition().x-source_origin[0],d.GetPosition().y-source_origin[1])
+                         for d in chip.Pads() if d.GetNumber() in safe]
+                span=max(abs(c[i]-source_origin[i]) for c in [(pt.x,pt.y) for pt in points] for i in (0,1))
+                width=router.track_width+2*max(router.minimum_clearance,173000)
+                guides=module_reservations(offsets,raw['layout']['cols'],source_origin,chip.GetLayer(),span,width)
+            report['reserved_source_lanes']=len(guides)
+            with reserve_corridors(guides):
+                report['source_joins']=route_components(board,router,{'+3V3','GND'},refresh_components=True,prefer_small_goal=True)
             after=snapshot(board)
             if after['footprints']!=source_state['footprints'] or any(after['tracks'].get(u)!=v for u,v in retained['tracks'].items()) or _rules(board)!=source_context:raise ValueError('Source preservation changed retained geometry or actual rules')
             report['source_branches']=preserved_branches(original_groups,partition(board,source_pads))

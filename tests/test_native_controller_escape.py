@@ -6,7 +6,7 @@ import subprocess
 import pytest
 
 
-@pytest.mark.parametrize('case',('valid','via','contract','zero-neck','blocked','expired','exception','neck'))
+@pytest.mark.parametrize('case',('valid','via','contract','zero-neck','blocked','expired','exception','neck','rails'))
 def test_generic_native_escape_preserves_obligations_and_transactions(tmp_path,case):
     interpreter=os.environ.get('SMILEPCB_KICAD_PYTHON')
     if not interpreter:pytest.skip('Select native KiCad interpreter')

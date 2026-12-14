@@ -51,3 +51,23 @@ def test_single_target_without_a_changed_blocker_domain_is_not_repeated(monkeypa
   return [dict(accepted=False,before={'first':1},after={'first':1},retained_pending={'first':1})]
  state,run=scenario(monkeypatch,{'first':1},inner);run()
  assert len(state.calls)==1
+
+
+def test_retry_preserves_removed_local_copper_even_if_matrix_now_looks_complete(monkeypatch):
+ def inner(s,target,protected):
+  if not protected:
+   return [dict(accepted=False,before={'first':1},after={},retained_pending={'first':1},
+       plan={'removed':['incumbent']},restoration=[dict(phase='displaced_partition',
+       net='closed',partition_proof_checked=True,restored=False)])]
+  s.pending.pop('first')
+  return [dict(accepted=True,before={'first':1},after={})]
+ state,run=scenario(monkeypatch,{'first':1},inner)
+ rows=run()
+ assert state.pending=={} and len(state.calls)==2
+ assert state.calls[1][1]=={'incumbent'} and rows[-1]['protected_incumbents']==['closed']
+
+
+def test_unproven_or_successful_restorations_do_not_create_false_blockers():
+ rows=[dict(phase='displaced_partition',net='A',partition_proof_checked=False,restored=False),
+       dict(phase='displaced_partition',net='B',partition_proof_checked=True,restored=True)]
+ assert repair._unrestored_nets(dict(before={'one':1},after={'two':1},restoration=rows))=={'two'}

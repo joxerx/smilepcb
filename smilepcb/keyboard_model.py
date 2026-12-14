@@ -114,9 +114,10 @@ def design(layout, *, controller_origin_mm=None):
         add('D'+str(i),'Device:D','Diode_SMD:D_SOD-123',{'1':'ROW'+str(r),'2':'KEY'+str(i)},
             (x+4,y-9),'1N4148W',side='B.Cu',region='matrix')
         if width >= 2 or height == 2:
-            size = '6.25' if width == 6.25 else '7.00' if width == 7 else '2.00'
+            size = {3: '3.00', 6.25: '6.25', 7: '7.00'}.get(width, '2.00')
+            side, rotation = ('B.Cu', 180) if width == 3 else ('F.Cu', 90 if height == 2 else 0)
             add('STAB'+str(i),'Mechanical:MountingHole','KeyboardParts:STAB_'+size,
-                {},(x,y),'MX PCB stabilizer',rotation=90 if height==2 else 0,region='mechanical')
+                {},(x,y),'MX PCB stabilizer',side=side,rotation=rotation,region='mechanical')
         if layout['rgb']:
             index = led_index[i]
             add('LED'+str(i),LED_SYMBOL,'KeyboardParts:MINI_E',
