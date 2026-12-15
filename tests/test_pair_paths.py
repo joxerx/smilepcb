@@ -1,5 +1,34 @@
 """Coupled octile joins retain lane ordering in each board orientation."""
-from smilepcb.keyboard_routing.pair_paths import paired_octile_paths
+from smilepcb.keyboard_routing.pair_paths import paired_elbows, paired_octile_paths
+from smilepcb.keyboard_routing.bundle_geometry import paths_clear
+from smilepcb.keyboard_routing.follow_geometry import direction
+
+
+def test_diagonal_pair_has_two_parallel_legs_even_if_launch_is_at_the_turn():
+    for n in range(4):
+        for sign in (-1, 1):
+            starts = [turn(p, n) for p in [(50, 0), (0, 0)]]
+            ends = [turn(p, n) for p in [(400, 180*sign), (400, 80*sign)]]
+            heading, arrival = turn((1, -sign), n), turn((1, 0), n)
+            choices = list(paired_elbows(starts, ends, heading, arrival, 18, 15))
+            assert choices and any(len(p[0]) == 4 for p in choices)
+            assert list(paired_elbows(starts[::-1], ends[::-1], heading, arrival, 18, 15)) == [
+                pair[::-1] for pair in choices]
+            for pair in choices:
+                assert paths_clear(pair, [18, 18], 15)
+                for k, path in enumerate(pair):
+                    assert path[0] == starts[k] and path[-1] == ends[k]
+                    assert direction(path[-2], path[-1]) == arrival
+                    assert direction(path[-3], path[-2]) == turn((1, sign), n)
+                    assert direction(path[-4], path[-3]) == arrival
+
+
+def test_incompatible_pair_falls_back_instead_of_crossing_or_squeezing():
+    starts = [(50, 0), (0, 0)]
+    ends = [(400, 180), (400, 80)]
+    assert not list(paired_elbows(starts, ends, (1, -1), (1, 0), 25, 15))
+    assert not list(paired_elbows(starts, ends[::-1], (1, -1), (1, 0), 18, 15))
+    assert not list(paired_elbows(starts, ends, (1, -1), (-1, 0), 18, 15))
 
 
 def turn(point,n):

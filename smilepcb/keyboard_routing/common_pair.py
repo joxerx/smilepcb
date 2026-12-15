@@ -19,7 +19,7 @@ def _try_common_pair(board,nets,*,source_ref,target_ref,layer,deadline,
     from smilepcb.usb_policy import resolve_usb_max_length_nm,usb_length_allowed
     from smilepcb.usb_pair import balance_pair
     from .common_rails import common_rail_spines,terminal_heading
-    from .pair_paths import paired_spine_paths
+    from .pair_paths import paired_elbows, paired_spine_paths
     from .bundle_geometry import paths_clear
     from .follow_geometry import direction
     from .local_router import LocalRouter,xy,vec
@@ -69,6 +69,16 @@ def _try_common_pair(board,nets,*,source_ref,target_ref,layer,deadline,
             hs=[outgoing(q,n) for q,n in zip((a,z),nets)]
             heading=hs[0] if hs[0] is not None and hs[0]==hs[1] else terminal_heading([a,z],xy(fps[source_ref].GetPosition()),departure=True)
             if heading is None or max(map(abs,heading))!=1:continue
+            if hs[0] == hs[1] == heading:
+                for paths in paired_elbows((a, z), ends, heading, arrival, track_width_nm, gap):
+                    if not paths_clear(paths, [track_width_nm]*2, gap):
+                        continue
+                    # The inner launch may already be at the first corner.
+                    spine = [centre([a, z]), *(centre([path[i] for path in paths])
+                                               for i in (-4, -3, -2, -1))]
+                    key = tuple(tuple(q) for q in paths)
+                    candidates[key] = (sum(map(len, paths)), sum(math.dist(x, y) for q in paths
+                                       for x, y in zip(q, q[1:])), paths, spine, heading)
             normal=(-heading[1],heading[0]);span=abs(sum((z[i]-a[i])*normal[i] for i in (0,1)))/math.hypot(*normal)
             radius=math.ceil(span/2+track_width_nm/2+max(gap,router.edge_clearance)+20000)
             for lead in sorted({radius,*[k*(track_width_nm+gap) for k in (1,2,3)]}):

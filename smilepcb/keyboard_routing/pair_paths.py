@@ -90,3 +90,55 @@ def paired_spine_paths(starts,ends,spine,*,source_heading,arrival_heading,
         if not choices:return None
         result.append(min(choices,key=lambda path:(len(path),sum(math.dist(a,b) for a,b in zip(path,path[1:])),path)))
     return result
+
+
+def paired_elbows(starts, ends, heading, arrival, width, gap):
+    """Continue two diagonal launches into a perpendicular bank without a sharp apex.
+
+    In a local frame the lanes run NE, E, SE, E. The two diagonal intercepts
+    differ by sqrt(2) times the incoming pitch. Keep that pitch through both
+    bends, then let the final straights separate to match the pad centres.
+    """
+    import math
+    from .follow_geometry import simplify
+    if sum(v*v for v in heading) != 2 or sum(v*v for v in arrival) != 1:
+        return
+    u = arrival
+    v = (u[0]-heading[0], u[1]-heading[1])
+    if sum(t*t for t in v) != 1:
+        return
+
+    def dot(p, d):
+        return p[0]*d[0] + p[1]*d[1]
+
+    def local(q):
+        return dot(q, u), dot(q, v)
+
+    def world(x, y):
+        return (u[0]*x + v[0]*y, u[1]*x + v[1]*y)
+
+    origins = list(map(local, starts))
+    targets = list(map(local, ends))
+    inner, outer = sorted(range(2), key=lambda k: -sum(origins[k]))
+    delta = sum(origins[inner]) - sum(origins[outer])
+    pitch = round(delta/math.sqrt(2))
+    if (pitch < width+gap or targets[inner][0] != targets[outer][0] or
+            targets[inner][1] - targets[outer][1] < pitch):
+        return
+    level = min(origins[inner][1], origins[outer][1] + pitch)
+    for rise in (0, width, pitch):
+        top = level - rise
+        for flat in (width, pitch, 2*pitch):
+            paths = [None, None]
+            for k in (inner, outer):
+                x, y = origins[k]
+                tx, ty = targets[k]
+                by = top - (pitch if k == outer else 0)
+                ax = x + y - by
+                bx = sum(origins[inner]) - top + flat + (delta-pitch if k == outer else 0)
+                cx = bx + ty - by
+                if by > y or bx-ax < width or ty-by < width or tx-cx < width:
+                    break
+                paths[k] = simplify([starts[k], world(ax, by), world(bx, by), world(cx, ty), ends[k]])
+            else:
+                yield paths

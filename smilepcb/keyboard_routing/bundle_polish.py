@@ -65,7 +65,7 @@ def _outside_caps(a,b,caps):
  return [((round(a[0]+lo*dx),round(a[1]+lo*dy)),(round(a[0]+hi*dx),round(a[1]+hi*dy))) for lo,hi in intervals if (hi-lo)*math.sqrt(norm)>1]
 
 
-def retained_contacts_clear(board,path,face,net,width,*,ignored_ids=(),oracle=None,track_items=None):
+def retained_contacts_clear(board,path,face,net,width,*,ignored_ids=(),oracle=None,track_items=None,terminal_caps=(),retained_ends=()):
  """A rewrite may retain terminal junctions, but not add same-net loops."""
  ignored=set(ignored_ids);items={t.m_Uuid.AsString():t for t in board.GetTracks()} if track_items is None else track_items
  if oracle is None:oracle=LocalRouter(board,ignored_copper=ignored,compact=True,track_width_nm=width)
@@ -79,7 +79,9 @@ def retained_contacts_clear(board,path,face,net,width,*,ignored_ids=(),oracle=No
   item=items[uid];diameter=item.GetWidth(face) if isinstance(item,p.PCB_VIA) else item.GetWidth()
   radius=(width+diameter)/2+2000
   caps=[(q,radius) for q in (path[0],path[-1]) if p.SHAPE.Collide(p.SHAPE_CIRCLE(vec(q),1),shape,0)]
+  caps.extend(terminal_caps)
   for a,b in zip(path,path[1:]):
+   if (a,b) in retained_ends:continue
    if any(p.SHAPE.Collide(p.SHAPE_SEGMENT(vec(u),vec(v),width),shape,0) for u,v in _outside_caps(a,b,caps)):return False
  return True
 

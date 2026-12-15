@@ -104,7 +104,8 @@ def test_interrupted_promotion_restores_all_files(tmp_path, monkeypatch, failed)
 
 
 @pytest.mark.parametrize("case", ["valid", "timeout", "skip", "gap", "usb", "warning", "unproved", "no_time"])
-def test_only_publish_a_proven_copy(tmp_path, monkeypatch, case):
+@pytest.mark.parametrize("tidy", [False, True])
+def test_only_publish_a_proven_copy(tmp_path, monkeypatch, case, tidy):
     from smilepcb import lab_tools
     src = tmp_path / "original"
     src.mkdir()
@@ -120,6 +121,8 @@ def test_only_publish_a_proven_copy(tmp_path, monkeypatch, case):
     def run(script, request, log, **kwargs):
         trial = Path(request["board"]).parent
         assert trial != src
+        assert request['tidy'] is tidy
+        assert trial.parent.name == ('corner-cleanup' if tidy else 'bank-reflow')
         for name in names:
             (trial / name).write_bytes(b"candidate")
         if case == "timeout":
@@ -147,7 +150,7 @@ def test_only_publish_a_proven_copy(tmp_path, monkeypatch, case):
     monkeypatch.setattr(provenance, "record_creation", recorded)
     deadline = time.perf_counter() + (5 if case == "no_time" else 300)
     actual, checks, status = stage.finish(src, tmp_path, entry, clean, protected=[],
-                                           deadline=deadline, verify=verify)
+                                           deadline=deadline, verify=verify, tidy=tidy)
     assert status["accepted"] is (case == "valid")
     assert checks == clean and actual == (result if case == "valid" else entry)
     expect = b"candidate" if case == "valid" else b"original"

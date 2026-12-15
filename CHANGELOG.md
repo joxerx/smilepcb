@@ -10,6 +10,10 @@ Changes are recorded here and on the GitHub Releases page.
   `--rgb` or keep using the RGB selection in an explicit config.
 - Preview or save the inferred mapping with `smilepcb infer-config` before
   running the hardware tools.
+- Route compatible USB launches through a shared bend with straight pad entries.
+- Simplify generated hairpins and pad approaches on an isolated copy. Align
+  matching matrix feeders through a common turn at constant pitch. Keep the
+  original board if the result fails connectivity, ERC or DRC checks.
 
 ## 1.1.0 — 2026-12-15
 

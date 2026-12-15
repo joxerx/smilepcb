@@ -71,12 +71,30 @@ def native(request):
             return {"accepted": False, "reason": "No recorded controller launches"}
         original = load_interfaces(root)
         dst = root.parent / "proposed.kicad_pcb"
-        report = reflow_copy(src, dst, timeout_s=deadline - time.monotonic())
+        if request.get('tidy'):
+            from smilepcb.keyboard_routing.corner_native import refine
+            before = snapshot(entry)
+            protected = set(request['protected']) | set(live['source_tracks'])
+            owned = set(request['owned'])
+            report, removed, roles = refine(entry, field, owned=owned,
+                                             protected=protected, deadline=deadline)
+            if not removed:
+                return dict(accepted=False, reason='No safe shortcuts', **report)
+            if not removed <= owned or not p.SaveBoard(str(dst), entry):
+                raise ValueError('Unowned removal or failed shortcut save')
+        else:
+            report = reflow_copy(src, dst, timeout_s=deadline - time.monotonic())
         proposed = p.LoadBoard(str(dst))
-        updated = change_bank(snapshot(entry), snapshot(proposed), field,
-            columns=set(report["order"]), auxiliary=set(live.get("local_closed_nets", ())),
-            owned=request["owned"], protected=set(request["protected"]) | set(live["source_tracks"]),
-            exits=set(original["tracks"]))
+        if request.get('tidy'):
+            updated = replace_field(before, snapshot(proposed), field, removed=removed,
+                                    generated_ids=owned, protected_ids=protected, new_roles=roles)
+            updated['retired_source_ids'] = sorted(set(field.get('retired_source_ids', ())) |
+                                                   (removed & original['tracks'].keys()))
+        else:
+            updated = change_bank(snapshot(entry), snapshot(proposed), field,
+                columns=set(report["order"]), auxiliary=set(live.get("local_closed_nets", ())),
+                owned=request["owned"], protected=set(request["protected"]) | set(live["source_tracks"]),
+                exits=set(original["tracks"]))
         verify_native(proposed, updated, deadline=deadline)
         load_verified_interfaces(proposed, cfg, root, deadline=deadline, retire_completed=True)
         if proposed.GetConnectivity().GetUnconnectedCount(False):
@@ -101,7 +119,7 @@ def promote(project, trial, deadline):
         raise
 
 
-def finish(project, out, independent, checks, *, protected, deadline, verify):
+def finish(project, out, independent, checks, *, protected, deadline, verify, tidy=False):
     from smilepcb.lab_tools import worker, rule_checks
     from smilepcb.routing_checks import require_clean_rules
     from smilepcb.keyboard_routing.generated_provenance import inventory, generated_ids, record_creation
@@ -111,7 +129,7 @@ def finish(project, out, independent, checks, *, protected, deadline, verify):
     started = time.perf_counter()
     if deadline - started < 60:
         return independent, checks, {"accepted": False, "reason": "Insufficient time to qualify a copy"}
-    folder = out / "bank-reflow"
+    folder = out / ("corner-cleanup" if tidy else "bank-reflow")
     trial = folder / "project"
     shutil.copytree(project, trial)
     path = trial / BOARD
@@ -120,10 +138,10 @@ def finish(project, out, independent, checks, *, protected, deadline, verify):
     try:
         timeout = min(90, deadline - time.perf_counter())
         status = worker(Path(__file__), dict(board=str(path), budget_s=timeout-4, protected=protected,
-                        owned=owned), folder / "native.log", timeout_s=timeout)
+                        owned=owned, tidy=tidy), folder / "native.log", timeout_s=timeout)
         if status["accepted"] is not True:
             return independent, checks, status
-        record_creation(path, before, creator="lateral-bank-reflow")
+        record_creation(path, before, creator="corner-cleanup" if tidy else "lateral-bank-reflow")
         candidate = verify(path)
         if (candidate["pad_group_gaps"] or candidate["copper_layers"] != 2
                 or not candidate["matrix_field_preserved"] or not candidate["all_pin_nets_match"]
