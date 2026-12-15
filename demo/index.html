@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>SmilePCB · Interactive keyboard routing replay</title>
+  <meta name="description" content="Explore two real RGB keyboard builds, from a KLE layout to a routed two-layer PCB and compiled QMK firmware. Inspect traces, vias and STM32 fanout.">
+  <meta property="og:title" content="SmilePCB · From keyboard layout to routed PCB">
+  <meta property="og:description" content="Step through two real builds. Inspect the matrix, RGB paths and STM32 fanout on both copper layers.">
+  <meta property="og:image" content="https://raw.githubusercontent.com/joxerx/smilepcb/main/docs/images/routing-replay.png">
+  <link rel="icon" href="smile.svg">
+  <link rel="stylesheet" href="style.css">
+  <script type="module" src="replay.js"></script>
+</head>
+<body>
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="star" viewBox="0 0 24 24"><path d="m12 2.7 2.9 6 6.7 1-4.9 4.7 1.2 6.6-5.9-3.1L6.1 21l1.2-6.6-4.9-4.7 6.7-1z"/></symbol>
+  <symbol id="info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 16v-5m0-4v.4"/></symbol>
+  <symbol id="close" viewBox="0 0 24 24"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+  <symbol id="arrow" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+  <symbol id="layers" viewBox="0 0 24 24"><path d="m2 7 10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5"/></symbol>
+  <symbol id="chip" viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="2"/><rect x="9" y="9" width="6" height="6"/><path d="M9 2v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3"/></symbol>
+  <symbol id="fit" viewBox="0 0 24 24"><path d="M9 4H4v5m11-5h5v5M9 20H4v-5m11 5h5v-5"/></symbol>
+  <symbol id="minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M5 12h14m-7-7v14"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" d="M7 4v16l13-8z"/></symbol>
+  <symbol id="pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14m8-14v14"/></symbol>
+  <symbol id="prev" viewBox="0 0 24 24"><path d="M5 5v14m13-14L8 12l10 7z"/></symbol>
+  <symbol id="next" viewBox="0 0 24 24"><path d="M19 5v14M6 5l10 7-10 7z"/></symbol>
+  <symbol id="time" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></symbol>
+  <symbol id="check" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10" stroke-width="2.6"/></symbol>
+</svg>
+<header>
+  <h1><img src="smile.svg" alt="" width="34" height="30">SmilePCB</h1>
+  <span class="subtitle">Routing replay</span>
+  <button id="about" aria-label="How it works" aria-haspopup="dialog"><svg><use href="#info"/></svg><span>How it works</span></button>
+  <a class="github" href="https://github.com/joxerx/smilepcb" target="_blank" rel="noopener"><svg><use href="#star"/></svg>Star on GitHub</a>
+</header>
+<main>
+  <section id="workspace" aria-label="Board viewer">
+    <div class="toolbar">
+      <div class="seg" role="group" aria-label="Keyboard">
+        <button data-board="ansi61">ANSI61</button>
+        <button data-board="compact68">Compact68</button>
+      </div>
+      <div class="seg" role="group" aria-label="Copper layer">
+        <button data-face="both"><svg><use href="#layers"/></svg>Both<span class="wide"> layers</span></button>
+        <button data-face="F" title="Front copper">F.Cu</button>
+        <button data-face="B" title="Back copper">B.Cu</button>
+      </div>
+      <button id="focus" class="outline" aria-pressed="false" title="Toggle controller close-up (M)"><svg><use href="#chip"/></svg>STM32</button>
+    </div>
+    <div class="scene">
+      <canvas tabindex="0" role="img" aria-label="Keyboard layout and routing" id="board"></canvas>
+      <div id="loading" role="status">Loading board…</div>
+    </div>
+    <div class="mobile-detail">
+      <div>STM32 <span>·</span> <span id="detail-face">Both layers</span></div>
+      <canvas id="detail" role="img" aria-label="Controller pin close-up"></canvas>
+    </div>
+    <div class="viewer-foot">
+      <div id="legend" role="group" aria-label="Highlight one group of traces"></div>
+      <div id="zoom" class="outline">
+        <button id="out" title="Zoom out (−)" aria-label="Zoom out"><svg><use href="#minus"/></svg></button>
+        <button id="scale" title="Reset zoom" aria-label="Reset zoom">100%</button>
+        <button id="in" title="Zoom in (+)" aria-label="Zoom in"><svg><use href="#plus"/></svg></button>
+        <button id="fit-view" title="Fit board (0)" aria-label="Fit board"><svg><use href="#fit"/></svg></button>
+      </div>
+    </div>
+  </section>
+  <section id="player" aria-label="Playback controls">
+    <div class="transport">
+      <button id="back" title="Previous stage (←)" aria-label="Previous stage"><svg><use href="#prev"/></svg></button>
+      <button id="toggle" aria-label="Play replay" title="Play replay (Space)"><svg><use href="#play"/></svg></button>
+      <button id="forward" title="Next stage (→)" aria-label="Next stage"><svg><use href="#next"/></svg></button>
+    </div>
+    <div id="timeline" role="group" aria-label="Build stage"></div>
+    <button id="speed" class="outline" title="Playback speed" aria-label="Playback speed">1×</button>
+    <div id="caption" aria-live="polite"></div>
+    <div id="counts"><span></span><i> · </i><span></span></div>
+  </section>
+</main>
+<footer>
+  <a href="https://github.com/joxerx/smilepcb/releases/tag/v1.1.0" target="_blank" rel="noopener">v1.1.0</a>
+  <span id="duration"><svg><use href="#time"/></svg><span></span><span class="extra">build</span></span>
+  <div class="checks" aria-label="Final results"><span>ERC 0</span><span>DRC 0</span><span>QMK built</span></div>
+  <a href="https://github.com/joxerx/smilepcb/blob/v1.1.0/docs/qualification/1.1.0.json" target="_blank" rel="noopener"><span><span class="extra">Build </span>Report</span> <svg><use href="#arrow"/></svg></a>
+</footer>
+<dialog id="guide" aria-labelledby="guide-title">
+  <form method="dialog"><button aria-label="Close"><svg><use href="#close"/></svg></button></form>
+  <h2 id="guide-title">How it works</h2>
+  <p>SmilePCB turns a KLE layout, a matrix configuration and a controller reference into a two-layer KiCad project and matching QMK firmware.</p>
+  <h3>Six views of a real build</h3>
+  <p>Play the input layout and five saved PCB states. The reveals are animated for clarity. They show changes between saves, including removed traces, without reproducing solver timing or every search step.</p>
+  <p>Both layers face the same way, as seen from the front. Colors identify nets. Copper fills are hidden and thin traces enlarged at low zoom. Click a color to isolate it, then click again to restore all nets.</p>
+  <h3>Inspect the copper</h3>
+  <p>Drag to pan. Pinch or scroll to zoom. Use <kbd>M</kbd> for the controller, <kbd>0</kbd> to fit, <kbd>←</kbd> <kbd>→</kbd> to step and <kbd>Space</kbd> to play or pause.</p>
+  <h3>What was verified</h3>
+  <p>Times and checks refer to the full runs. Both finished boards passed the <a href="https://github.com/joxerx/smilepcb/blob/v1.1.0/docs/workflows/stm32.md#rule-scope" target="_blank" rel="noopener">project checks</a> in KiCad 10.0.7 with zero opens. The USB length cap was disabled. Hardware operation is untested.</p>
+  <p><a href="https://github.com/joxerx/smilepcb#build-from-kle" target="_blank" rel="noopener">Build your own</a> · <a href="https://github.com/joxerx/smilepcb/blob/v1.1.0/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">Sources and credits</a></p>
+</dialog>
+<noscript>Enable JavaScript to play the demo or <a href="https://github.com/joxerx/smilepcb#two-builds-from-kle">view the static diagrams</a>.</noscript>
+</body>
+</html>

@@ -9,13 +9,27 @@ SmilePCB automates placement, GPIO assignment, two-layer routing and native
 checks for STM32F072CBT6 keyboards with a USB-C daughterboard connection,
 MX hot-swap switches and optional SK6812MINI-E per-key RGB.
 
+**[Play the interactive demo](https://joxerx.github.io/smilepcb/?play=1)** · [ANSI61 RGB](https://joxerx.github.io/smilepcb/?board=ansi61&play=1) · [Compact68 RGB](https://joxerx.github.io/smilepcb/?board=compact68&play=1)
+
+[![Explore the routing replay with both copper layers visible](docs/images/routing-replay.png)](https://joxerx.github.io/smilepcb/?play=1)
+
+Step through a KLE layout and five saved PCB states from each 1.1.0 build.
+Switch layers, isolate a trace group or zoom in on the STM32. The animation
+reveals changes between saved states. It runs in your browser without
+installing KiCad or starting a new build.
+
+**Try this** — Open the [Compact68 controller before the last pass](https://joxerx.github.io/smilepcb/?stage=4&layer=B&view=mcu).
+Toggle **Cleanup** and **Fanout** to see how six column traces leave the
+right side together. Across the board, the via count drops from 524 after
+RGB routing to 439 after cleanup and 427 after fanout.
+
 The **ordered matrix** profile groups adjacent STM32 column pins into parallel
 lanes that turn together and branch toward the switches. Version 1.1.0
 retries blocked feeders together, considers available destinations when
 retrying placement and can approach a blocked LED link from the other end.
 The standard profile remains the default. See the [routing guide](docs/reference-style-routing.md).
 
-![STM32 column bundles on the two RGB examples](docs/qualification/1.1.0-bundles.png)
+[Compare the STM32 bundles side by side](docs/qualification/1.1.0-bundles.png)
 
 ### Two builds from KLE
 
