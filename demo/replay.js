@@ -11,7 +11,7 @@ const stages = [
   ['Matrix', 'Rows and columns connect to the controller. Local LED connections are already in place.'],
   ['RGB', 'The router connects the RGB chain and its power rails across the board.'],
   ['Cleanup', 'The cleanup pass removes redundant copper and trims unused connections.'],
-  ['Fanout', 'The final pass groups column traces at the STM32. Compare this with Cleanup.']
+  ['Fanout', 'The router groups column traces and simplifies bends. Compare the STM32 area with Cleanup.']
 ];
 const last = stages.length - 1;
 const netNames = { columns: 'Columns', rows: 'Rows', rgb: 'RGB', power: 'Power', usb: 'USB', ground: 'GND', local: 'Other' };

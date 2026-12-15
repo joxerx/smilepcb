@@ -78,7 +78,7 @@ Supported widths are 1, 1.25, 1.5, 1.75, 2, 2.25, 2.75, 3 and 6.25u.
 Tall keys must be 1u by 2u. Rotations, compound keys such as ISO Enter,
 and overlapping layout options are rejected.
 
-In the development version, omit `--config` to generate a starter
+In 1.2.0, omit `--config` to generate a starter
 `keyboard.json` from the legends. RGB defaults to off. Use `--rgb` to enable it.
 Preview the JSON on stdout or save a new file to edit.
 

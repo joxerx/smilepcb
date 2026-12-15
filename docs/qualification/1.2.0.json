@@ -1,0 +1,207 @@
+{
+  "version": "1.2.0",
+  "stage": "stable",
+  "smilepcb_git_tree": "c1aaf128058dd55b1e520ce5f021331280f37b94",
+  "entrypoint": "smilepcb build",
+  "options": [
+    "--unified-controller-plan",
+    "--component-corridors",
+    "--coherent-via-banks",
+    "--placement-attempts",
+    "4",
+    "--placement-budget-s",
+    "600",
+    "--completion-budget-s",
+    "600",
+    "--routing-quality",
+    "legacy",
+    "--process-profile",
+    "fr4-2l-1oz-0p5-0p2",
+    "--usb-max-length-mm",
+    "none",
+    "--matrix-style",
+    "ordered"
+  ],
+  "scope": "One cold CLI build per example from explicit KLE and keyboard config. No hardware verification or speed guarantee.",
+  "timing_scope": "Full CLI build from packaged KLE through QMK, final cleanup, saved-board reflow and corner checks. Separate post-run audit and image rendering excluded.",
+  "memory_scope": "Sampled aggregate RSS for supervisor and owned subprocesses at one-second intervals. Short peaks may be missed.",
+  "rules": {
+    "severity_all": true,
+    "schematic_parity": true,
+    "ignored_categories": [
+      "footprint_filters_mismatch",
+      "footprint_type_mismatch",
+      "missing_courtyard",
+      "track_not_centered_on_via",
+      "tuning_profile_track_geometries"
+    ]
+  },
+  "measurement": "The 20 mm cross section counts adjacent column leads on the MCU layer. Grouped length measures the share of matrix copper within 30 mm of the MCU pins along the trace graph on both layers. Groups have at least three distinct nets running in parallel for 2 mm or more, with a pitch of 0.28 to 0.60 mm. Neighboring pitches may differ by up to 0.06 mm. Each segment counts once.",
+  "trials": [
+    {
+      "fixture": "ansi61-rgb",
+      "inputs_sha256": {
+        "layout.kle.json": "1a94f6cef4e0539ffab3bcf7159daedde7c79d502bf1b561e7b93d7d3bedb214",
+        "keyboard.json": "30f37cef94e7a3279f43c0b5d07936d9b5bec2cfab819c19be8e82db08818464"
+      },
+      "fresh_from_kle": true,
+      "layers": 2,
+      "switches": 61,
+      "leds": 61,
+      "kicad": "10.0.7",
+      "elapsed_s": 871.13,
+      "sampled_aggregate_peak_rss_bytes": 1448230912,
+      "native_checks": {
+        "erc": {
+          "exit_code": 0,
+          "severity": {},
+          "types": {},
+          "schematic_parity": 0,
+          "unconnected_items": 0
+        },
+        "drc": {
+          "exit_code": 0,
+          "severity": {},
+          "types": {},
+          "schematic_parity": 0,
+          "unconnected_items": 0
+        }
+      },
+      "independent_saved_copy": {
+        "erc": 0,
+        "drc": 0,
+        "unconnected": 0,
+        "warnings": 0,
+        "matrix_gaps": 0
+      },
+      "usb_lengths_mm": {
+        "USB_DP": 7.212303321993068,
+        "USB_DM": 7.578884024176228
+      },
+      "vias": 388,
+      "via_duplicates": 0,
+      "exact_duplicate_segments": 0,
+      "grouped_length_percent": 55.0,
+      "width_at_20mm": {
+        "left": 7,
+        "right": 6
+      },
+      "final_bank_reflow": {
+        "accepted": true,
+        "order": [
+          "COL8",
+          "COL11",
+          "COL12",
+          "COL9",
+          "COL10",
+          "COL13"
+        ],
+        "side": 1,
+        "pitch_nm": 400000,
+        "reach_nm": 22000000
+      },
+      "board_sha256": "fad44625748beb1cf603a332ba7ef2bfb321f8bec2a5289c2eebfb576aedd88e",
+      "clean_qmk_build": true,
+      "runtime_manifest_sha256": "2a7f77c2f99d8a6e249d3da2fba5dd8fadb0ea016287cbde8eb64fdb902e4b05",
+      "qmk_source_commit_independently_verified": false,
+      "compiler_jobs": 2,
+      "firmware_bin_sha256": "a52209109a758205c2f8e7554df385b780e111043874f1dd1a4b28a9bd9bd7f7",
+      "corner_cleanup": {
+        "accepted": true,
+        "rewrites": 94,
+        "bundles": 4
+      },
+      "version_1_1_0_elapsed_s": 696.76,
+      "version_1_1_0_sampled_aggregate_peak_rss_bytes": 1134166016,
+      "version_1_1_0_vias": 385,
+      "version_1_1_0_grouped_length_percent": 54.3,
+      "version_1_1_0_width_at_20mm": {
+        "left": 7,
+        "right": 6
+      }
+    },
+    {
+      "fixture": "compact68-rgb",
+      "inputs_sha256": {
+        "layout.kle.json": "ea69a2da65a975cc95151a43d34cce86a2ebbbd968d231720c4d3c51611f9623",
+        "keyboard.json": "0c6a77719c2a5fa5f7337d4c08e8ebcec9e150470007cb9d2993c12fe8ef92ae"
+      },
+      "fresh_from_kle": true,
+      "layers": 2,
+      "switches": 68,
+      "leds": 68,
+      "kicad": "10.0.7",
+      "elapsed_s": 862.27,
+      "sampled_aggregate_peak_rss_bytes": 940539904,
+      "native_checks": {
+        "erc": {
+          "exit_code": 0,
+          "severity": {},
+          "types": {},
+          "schematic_parity": 0,
+          "unconnected_items": 0
+        },
+        "drc": {
+          "exit_code": 0,
+          "severity": {},
+          "types": {},
+          "schematic_parity": 0,
+          "unconnected_items": 0
+        }
+      },
+      "independent_saved_copy": {
+        "erc": 0,
+        "drc": 0,
+        "unconnected": 0,
+        "warnings": 0,
+        "matrix_gaps": 0
+      },
+      "usb_lengths_mm": {
+        "USB_DP": 7.212303321993068,
+        "USB_DM": 7.578884024176228
+      },
+      "vias": 430,
+      "via_duplicates": 0,
+      "exact_duplicate_segments": 0,
+      "grouped_length_percent": 53.6,
+      "width_at_20mm": {
+        "left": 6,
+        "right": 6
+      },
+      "final_bank_reflow": {
+        "accepted": true,
+        "order": [
+          "COL13",
+          "COL12",
+          "COL14",
+          "COL10",
+          "COL11",
+          "COL9"
+        ],
+        "side": 1,
+        "pitch_nm": 400000,
+        "reach_nm": 22000000
+      },
+      "board_sha256": "28db261863a246ffa0c015d1b7ebd83406e5c20ee9ba2163c1d9dea8fac5a318",
+      "clean_qmk_build": true,
+      "runtime_manifest_sha256": "2a7f77c2f99d8a6e249d3da2fba5dd8fadb0ea016287cbde8eb64fdb902e4b05",
+      "qmk_source_commit_independently_verified": false,
+      "compiler_jobs": 2,
+      "firmware_bin_sha256": "be325644bfa4d2d6c5be3461f00a9bdfb140c154664be0f96e4809201772f613",
+      "corner_cleanup": {
+        "accepted": true,
+        "rewrites": 93,
+        "bundles": 3
+      },
+      "version_1_1_0_elapsed_s": 639.19,
+      "version_1_1_0_sampled_aggregate_peak_rss_bytes": 1286750208,
+      "version_1_1_0_vias": 427,
+      "version_1_1_0_grouped_length_percent": 53.5,
+      "version_1_1_0_width_at_20mm": {
+        "left": 7,
+        "right": 6
+      }
+    }
+  ],
+  "source_commit": "9c53af850a9fe9fb4239a8e934c136a0b3325aab"
+}

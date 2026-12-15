@@ -2,7 +2,7 @@
 
 Changes are recorded here and on the GitHub Releases page.
 
-## Unreleased
+## 1.2.0 (2026-12-16)
 
 - Build from supported KLE and KLE-ng JSON with an optional keyboard config
   in the CLI and MCP. Infer a single US QMK layer, report disabled keys and
@@ -14,6 +14,13 @@ Changes are recorded here and on the GitHub Releases page.
 - Simplify generated hairpins and pad approaches on an isolated copy. Align
   matching matrix feeders through a common turn at constant pitch. Keep the
   original board if the result fails connectivity, ERC or DRC checks.
+- Prune redundant generated matrix connections only when the affected pads
+  stay connected. Restore the checked project if an optional cleanup times
+  out while replacing files.
+- Recognize conventional keypad keys when the keypad starts at a fractional
+  KLE offset. Explicit keymaps keep their assignments.
+- Refresh the interactive replay with both checked builds. The legend now
+  identifies colors as signal groups.
 
 ## 1.1.0 — 2026-12-15
 

@@ -1,4 +1,4 @@
-# Ordered routing in SmilePCB 1.0.0
+# Ordered routing in SmilePCB
 
 Use the [tested CLI command](../README.md#build-from-kle) or the
 [corresponding MCP job](workflows/cli-mcp.md#fresh-stm32-generation).
@@ -44,7 +44,17 @@ For a rejected candidate, inspect `bank_reflow.reason`. A successful build
 can retain the previous checked board when the optional pass fails or runs
 out of time. The final project always lives in `finished/project/` on success.
 
-## Reading the comparison
+## Corner cleanup in 1.2.0
+
+After the bank pass, the ordered router tries to simplify tight returns
+and align bends in neighbouring lanes on a separate copy. It checks the
+matrix, pad connections, USB lengths and native KiCad results again.
+The original copper remains available in the checked project if the
+candidate fails validation. See `corner_cleanup` in `result.json` for the
+outcome and `finished/corner-cleanup/before.kicad_pcb` for the input to
+an accepted pass.
+
+## Reading the 1.0.0 comparison
 
 ![Before and after the lateral bank pass](qualification/1.0.0-bundles.png)
 

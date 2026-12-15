@@ -49,6 +49,7 @@ canvas {display:block}
 .mobile-detail {display:none}
 .viewer-foot {justify-content:space-between}
 #legend {flex-wrap:wrap;gap:4px 21px}
+.color-key {color:var(--soft);font-size:12px;letter-spacing:.04em}
 #legend button {font-size:14px;color:#c1cdde;min-height:34px}
 #legend button::before {content:"";background:var(--net);width:19px;height:3px;border-radius:2px}
 #legend button:is(:hover,[aria-pressed=true]) {color:var(--net)}
@@ -129,6 +130,7 @@ kbd {font-size:.92em;color:white}
   .scene {min-height:clamp(150px,34vw,265px)}
   .viewer-foot {align-items:center;min-height:54px;gap:7px}
   #legend {gap:0 14px}
+  .color-key {font-size:11px;letter-spacing:0}
   #legend button {min-height:32px;font-size:12px;gap:5px}
   #legend button::before {width:12px}
   #zoom {flex:none}

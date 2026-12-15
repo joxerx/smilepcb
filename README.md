@@ -13,27 +13,26 @@ MX hot-swap switches and optional SK6812MINI-E per-key RGB.
 
 [![Explore the routing replay with both copper layers visible](docs/images/routing-replay.png)](https://joxerx.github.io/smilepcb/?play=1)
 
-Step through a KLE layout and five saved PCB states from each 1.1.0 build.
+Step through a KLE layout and five saved PCB states from each 1.2.0 build.
 Switch layers, isolate a trace group or zoom in on the STM32. The animation
 reveals changes between saved states. It runs in your browser without
 installing KiCad or starting a new build.
 
-**Try this** — Open the [Compact68 controller before the last pass](https://joxerx.github.io/smilepcb/?stage=4&layer=B&view=mcu).
+**Try this** · Open the [Compact68 controller before the last pass](https://joxerx.github.io/smilepcb/?stage=4&layer=B&view=mcu).
 Toggle **Cleanup** and **Fanout** to see how six column traces leave the
-right side together. Across the board, the via count drops from 524 after
-RGB routing to 439 after cleanup and 427 after fanout.
+right side together. Colors identify signal groups. Use **F.Cu** for
+the front layer or **B.Cu** for the back.
 
 The **ordered matrix** profile groups adjacent STM32 column pins into parallel
-lanes that turn together and branch toward the switches. Version 1.1.0
-retries blocked feeders together, considers available destinations when
-retrying placement and can approach a blocked LED link from the other end.
+lanes. Version 1.2.0 aligns compatible turns at a common pitch and checks
+for redundant connections and tight returns on a separate board copy.
 The standard profile remains the default. See the [routing guide](docs/reference-style-routing.md).
 
-[Compare the STM32 bundles side by side](docs/qualification/1.1.0-bundles.png)
+[Compare the STM32 bundles side by side](docs/qualification/1.2.0-bundles.png)
 
 ### Two builds from KLE
 
-The [qualification report](docs/qualification/1.1.0.json) records the exact
+The [qualification report](docs/qualification/1.2.0.json) records the exact
 options and the two tested inputs. Each produced a two-layer board and a
 clean QMK build. Both passed independent KiCad checks with zero ERC findings,
 DRC findings, open connections, warnings and schematic mismatches under the
@@ -41,8 +40,8 @@ DRC findings, open connections, warnings and schematic mismatches under the
 
 | Layout | Full build | Peak RSS | Vias | Grouped length | Copper views |
 | --- | ---: | ---: | ---: | ---: | --- |
-| ANSI61 RGB | 11:37 | 1082 MiB | 385 | 54.3% | [Both layers](docs/qualification/1.1.0-ansi61.png) · [STM32](docs/qualification/1.1.0-ansi61-stm32.png) |
-| Compact68 RGB | 10:39 | 1227 MiB | 427 | 53.5% | [Both layers](docs/qualification/1.1.0-compact68.png) · [STM32](docs/qualification/1.1.0-compact68-stm32.png) |
+| ANSI61 RGB | 14:31 | 1381 MiB | 388 | 55.0% | [Both layers](docs/qualification/1.2.0-ansi61.png) · [STM32](docs/qualification/1.2.0-ansi61-stm32.png) |
+| Compact68 RGB | 14:22 | 897 MiB | 430 | 53.6% | [Both layers](docs/qualification/1.2.0-compact68.png) · [STM32](docs/qualification/1.2.0-compact68-stm32.png) |
 
 Grouped length is the share of matrix traces within 30 mm of their STM32
 pads along the copper that run together in groups of at least three. It
@@ -75,7 +74,7 @@ unrotated rectangular MX keys in the [supported sizes](docs/workflows/stm32.md#i
 The build still needs explicit tool paths, the pinned public donor directory
 and a new output directory.
 
-**In the development version**, omit `--config` to infer one US QMK layer
+**In 1.2.0**, omit `--config` to infer one US QMK layer
 from the legends. Add `--rgb` for per-key lighting. Preview the assignments
 without KiCad or QMK before starting a build.
 
@@ -86,7 +85,7 @@ smilepcb infer-config --kle ./layout.kle.json --rgb --output ./keyboard.json
 Check any keys reported as `KC_NO`. They are disabled until you assign a code.
 Pass the edited file with `--config`, or replace `--config ./keyboard.json`
 with `--rgb` in the command below to use the inferred keymap directly.
-The published 1.1.0 release requires the explicit file.
+Version 1.1.0 requires the explicit file.
 
 Run the ordered profile used for qualification with the following options.
 
@@ -118,8 +117,8 @@ A successful build retains a KiCad PCB and schematics, BOM, QMK sources and a
 clean firmware build, plus native and independent verification receipts under
 `finished/`. All generated files and scratch data stay below the chosen output.
 Choose a new output directory. The controller source is read-only and checksum-pinned.
-Look for `bank_reflow.accepted` in `result.json` to see whether the final
-bundle pass was applied. A rejected candidate keeps the checked original
+Look for `bank_reflow.accepted` and `corner_cleanup.accepted` in
+`result.json` to see which optional passes were applied. A rejected candidate keeps the checked original
 board and records a reason.
 
 Acceptance requires the complete matrix, ERC/DRC and schematic parity,
