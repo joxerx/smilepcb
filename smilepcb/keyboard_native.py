@@ -242,6 +242,8 @@ def _admit_interface_delta(entry,board,before,after,ports,resolved,*,deadline,re
 def run(request):
     from smilepcb.keyboard_routing.generation import generation_profile
     from smilepcb.routing_quality import using_quality_profile
+    if 'access_trims' in request:
+        raise ValueError('Only the field guard may derive access trims')
     with generation_profile(request.get('generation_profile','native')) as creation,using_quality_profile(request.get('routing_quality','legacy')) as quality:
         from smilepcb.keyboard_routing.field_contract import guarded,load as load_field
         from smilepcb.keyboard_routing.interface_launches import reserve_launches
@@ -438,7 +440,8 @@ def _run(request,*,preflight_elapsed_s=0):
     if request['operation']=='prune_reported_tails':
         from smilepcb.keyboard_routing.cleanup import prune_reported_tails
         board=p.LoadBoard(request['board']);validate(board,request)
-        result=prune_reported_tails(board,request['findings'],protected=set(request['protected_ids']),budget_s=remaining_budget(30))
+        options={'trims':request['access_trims']} if request.get('access_trims') else {}
+        result=prune_reported_tails(board,request['findings'],protected=set(request['protected_ids']),budget_s=remaining_budget(30),**options)
         if not p.SaveBoard(request['board'],board):raise ValueError('Cannot save reported-tail cleanup')
         return result
     if request['operation']=='cleanup':
@@ -658,6 +661,7 @@ def _run(request,*,preflight_elapsed_s=0):
         if request.get('completion_search'):
             router.via_cost_nm=1000000;router.layer_change_heuristic_nm=0;router.heuristic_weight=5
             router.search_budget_s=router.connection_budget_s
+            router.reserve_reverse=request.get('reserve_reverse',False)
         count=route_components(board,router,nets,interface_refs=interface_refs)
         for zone in zones:board.Add(zone)
         if zones and not p.ZONE_FILLER(board).Fill(board.Zones()):raise ValueError('Cannot refill after signal routing')

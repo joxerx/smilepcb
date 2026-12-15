@@ -119,7 +119,7 @@ def _unrestored_nets(trial):
     return lost
 
 
-def repair_feeders(board, nets, protected, *, deadline, ports=None, source_ports=None, target_order=None, participant_ownership=None):
+def repair_feeders(board, nets, protected, *, deadline, ports=None, source_ports=None, target_order=None, participant_ownership=None, group_only=False):
     """Repair a group or start with individual physical targets within one clock."""
     from .interface_launches import current_launches, interface_identity
 
@@ -131,6 +131,8 @@ def repair_feeders(board, nets, protected, *, deadline, ports=None, source_ports
     if target_order is None:
         history = _repair_feeders(board, nets, protected, deadline=deadline,
                                   ports=ports, source_ports=sources,**participant_options)
+        if group_only:
+            return history
         pending = dict(history[-1].get('retained_pending', {})) if history else {}
         if len(pending) < (1 if participant_ownership is not None else 2):
             return history
@@ -263,7 +265,7 @@ def repair_feeders(board, nets, protected, *, deadline, ports=None, source_ports
 
 
 
-def _restore_participant_partitions(board,partitions,affected,pad_nets,matrix_nets,factory,*,deadline,history=None):
+def _restore_participant_partitions(board,partitions,affected,pad_nets,matrix_nets,factory,*,deadline,history=None,grids=(500000,125000)):
     from .completion import pad_partitions
     rows=[] if history is None else history;added=set()
     def connected(group,current):return any(set(group)<=set(other) for other in current)
@@ -289,7 +291,7 @@ def _restore_participant_partitions(board,partitions,affected,pad_nets,matrix_ne
         net=next(iter(names))
         if net not in affected or connected(group,current):continue
         row={'phase':'displaced_partition','net':net,'required_pad_ids':sorted(group),'history':[],'partition_proof_checked':False};rows.append(row)
-        for grid in (500000,125000):
+        for grid in grids:
             started=time.monotonic()
             if deadline-started<=2:break
             search_stop=min(deadline-2,started+22)
@@ -479,6 +481,25 @@ def _repair_feeders(board,nets,protected,*,deadline,ports=None,source_ports=None
                     pad_nets={q['uuid']:q['net'] for f in before['footprints'].values() for q in f['pads']}
                     rows,added=_restore_participant_partitions(board,partitions,displaced,pad_nets,nets,factory,deadline=stop-1,history=attempts)
                     created.update(added)
+                # A candidate can improve matrix closure while its first
+                # incumbent restoration pass leaves one or more old pad
+                # partitions open. Give those exact source partitions one
+                # joint, targeted recovery wave while the candidate is still
+                # live. The final proof below remains authoritative; a failed
+                # or incomplete wave still rolls the whole candidate back.
+                if participant_ownership is not None and displaced and stop-time.monotonic()>3:
+                    current=pad_partitions(board,deadline)
+                    component={uid:i for i,group in enumerate(current) for uid in group}
+                    broken={pad_nets[uid] for group in partitions
+                            if len({component.get(u) for u in group})>1
+                            for uid in group if uid in pad_nets and pad_nets[uid] in displaced}
+                    if broken:
+                        # Try a pitch between the coarse and fine grids above.
+                        # Repeating the very same lattice is deterministic.
+                        row['repair_open_partitions']=sorted(broken)
+                        _,added=_restore_participant_partitions(board,partitions,broken,pad_nets,nets,factory,
+                            deadline=stop-1,history=attempts,grids=(250000,))
+                        created.update(added)
                 graph=copper_graph(board,covered,deadline)
                 after=_pad_state(graph,nets)['missing']
                 if guards:
@@ -490,7 +511,10 @@ def _repair_feeders(board,nets,protected,*,deadline,ports=None,source_ports=None
                 local_exact=all(final['tracks'].get(u)==t for u,t in local.items())
                 required_contacts = {uid for uid in local if origins[uid] in attached}
                 disconnected = required_contacts - _pad_attached_ids(graph, covered)
-                improvement = not after if participant_ownership is not None else sum(after.values()) < sum(missing.values())
+                # Partial closure is a useful epoch when every original
+                # contact has survived. The caller rechecks global progress
+                # before contracting ownership and starting another epoch.
+                improvement = sum(after.values()) < sum(missing.values())
                 retired = set()
                 if contacts and exact and local_exact and improvement and (disconnected or participant_ownership is not None):
                     # A replacement can close every pad while leaving unused

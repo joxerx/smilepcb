@@ -39,7 +39,7 @@ def test_worker_request_only_adds_opt_in_key(requested,unified):
     args=NS(native_staged=True,placement_budget_s=220,joint_controller=False,joint_board=False,routing_candidates=1,
         optimize_matrix_gpio=True,process_profile='process',routing_quality='turns',coherent_via_banks=requested,unified_controller_plan=unified,component_corridors=unified)
     value=eval(compile(ast.Expression(request),str(source),'eval'),dict(args=args,project=Path('project'),core_file=Path('core'),
-        mirror=False,rejected={False:[]},base_angle=None,index=0,prepared_core=None,STAGED_GENERATION_PROFILE='profile'))
+        mirror=False,rejected={False:[]},resume={},grid_phase={False:0},base_angle=None,index=0,prepared_core=None,STAGED_GENERATION_PROFILE='profile'))
     assert value.get('coherent_via_banks',False) is requested
     assert ('coherent_via_banks' in value) is requested
     assert ('unified_controller_plan' in value) is unified

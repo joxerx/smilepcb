@@ -13,6 +13,33 @@ COL_PINS = ('A0', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7',
 WIDTHS = {Decimal(str(v)) for v in (1, 1.25, 1.5, 1.75, 2, 2.25, 2.75, 3, 6.25)}
 
 
+def dense_matrix(cfg):
+    """The ordinary A/B banks have no spare GPIO for a blocked outlet."""
+    layout = cfg.get("layout", {})
+    if cfg.get("profile") != PROFILE or layout.get("matrix_style") != "ordered":
+        return False
+    gpio = layout["gpio"]
+    regular = {pin for pin in ROW_PINS + COL_PINS if pin[0] in "AB"}
+    return len(gpio["rows"]) + len(gpio["cols"]) >= len(regular)
+
+
+def matrix_gpio_pool(cfg):
+    """Only enable spare F072CB GPIOs on the verified package and pin map."""
+    allowed = set(ROW_PINS + COL_PINS)
+    if not dense_matrix(cfg):
+        return allowed
+    chip = next(part for part in cfg["parts"] if part["ref"] == "U_MCU")
+    if chip.get("value") != "STM32F072CBT6":
+        return allowed
+    gpio = cfg["layout"]["gpio"]
+    for pin, number in (("A8", "29"), ("A9", "30"), ("A10", "31")):
+        if cfg["mcu_gpio_pads"].get(pin) != number:
+            continue
+        if pin in gpio["rows"] or pin in gpio["cols"] or number in chip.get("no_connect", ()):
+            allowed.add(pin)
+    return allowed
+
+
 def mm(value):
     nm = value * 19050000
     if nm != nm.to_integral_value():

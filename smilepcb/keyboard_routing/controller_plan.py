@@ -288,7 +288,7 @@ def _prefer_component_corridors(board,cfg,batch,*,deadline,valid_until):
         return None,dict(accepted=False,fallback='verified-collector',reason=str(error),source_batch_sha256=batch.seal)
 
 
-def prepare_unified_sources(board,cfg,*,controller_refs,matrix_nets,local_closed,deadline,exit_bounds_nm=None,coherent_via_banks=False,receipt=None,component_corridors=False,corridor_valid_until=None):
+def prepare_unified_sources(board,cfg,*,controller_refs,matrix_nets,local_closed,deadline,exit_bounds_nm=None,coherent_via_banks=False,receipt=None,component_corridors=False,corridor_valid_until=None,compiled_supply_ids=(),usb_max_length_nm=...):
     """One real all-function source selection followed by required local closure."""
     from .controller_ports import route_controller_ports
     from .interface_contract import mcu_signal_nets
@@ -322,10 +322,21 @@ def prepare_unified_sources(board,cfg,*,controller_refs,matrix_nets,local_closed
             if current_generation_profile().name=='dsn-process-v2' and source_stop-time.monotonic()>5:
                 from .controller_escape import route_controller_escapes
                 receipt['stock_escapes']=deepcopy(source)
-                source=route_controller_escapes(board,controller_refs=controller_refs,mcu_refs={'U_MCU'},include_nets=outstanding,
-                    **({'column_rails':rails} if rails else {}),
-                    exit_bounds_nm={'U_MCU':exit_bounds_nm} if exit_bounds_nm is not None else None,
-                    deadline=source_stop,clearance_nm=max(board.GetDesignSettings().m_MinClearance,173000))
+                def escape(stop, **options):
+                    return route_controller_escapes(board, controller_refs=controller_refs, mcu_refs={'U_MCU'},
+                        include_nets=outstanding, exit_bounds_nm={'U_MCU':exit_bounds_nm} if exit_bounds_nm is not None else None,
+                        deadline=stop, clearance_nm=max(board.GetDesignSettings().m_MinClearance,173000), **options)
+
+                joint = None
+                if compiled_supply_ids and local_closed and outstanding == matrix and source_stop-time.monotonic() > 25:
+                    from .supply_escape import escape_with_supply
+                    receipt['supply_escape'] = {}
+                    joint = escape_with_supply(board, cfg, owned=compiled_supply_ids, closed=local_closed,
+                        run=escape, deadline=source_stop, proof=receipt['supply_escape'], usb_max_length_nm=usb_max_length_nm)
+                if joint:
+                    source, before = joint
+                else:
+                    source = escape(source_stop, **({'column_rails':rails} if rails else {}))
                 if coherent_via_banks:
                     from .source_policy import legacy_fallback_provenance
                     source=legacy_fallback_provenance(source,receipt['stock_escapes'])

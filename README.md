@@ -9,30 +9,34 @@ SmilePCB automates placement, GPIO assignment, two-layer routing and native
 checks for STM32F072CBT6 keyboards with a USB-C daughterboard connection,
 MX hot-swap switches and optional SK6812MINI-E per-key RGB.
 
-Version 1.0.0 adds an **ordered matrix** profile. It groups adjacent STM32
-column pins into parallel lanes that turn together and branch out toward
-the switches. The router measures the available space, keeps the opposite
-bank intact and checks connectivity again after the change. The standard
-profile remains the default. See the [routing guide](docs/reference-style-routing.md).
+The **ordered matrix** profile groups adjacent STM32 column pins into parallel
+lanes that turn together and branch toward the switches. Version 1.1.0
+retries blocked feeders together, considers available destinations when
+retrying placement and can approach a blocked LED link from the other end.
+The standard profile remains the default. See the [routing guide](docs/reference-style-routing.md).
 
-![Right-side STM32 bundle on both RGB examples before and after the final pass](docs/qualification/1.0.0-bundles.png)
+![STM32 column bundles on the two RGB examples](docs/qualification/1.1.0-bundles.png)
 
 ### Two builds from KLE
 
-The [qualification report](docs/qualification/1.0.0.json) records the exact
+The [qualification report](docs/qualification/1.1.0.json) records the exact
 options and the two tested inputs. Each produced a two-layer board and a
 clean QMK build. Both passed independent KiCad checks with zero ERC findings,
 DRC findings, open connections, warnings and schematic mismatches under the
 [documented rule scope](docs/workflows/stm32.md#rule-scope).
 
-| Layout | Full build | Peak RSS | Vias before → after final pass | Copper views |
-| --- | ---: | ---: | ---: | --- |
-| ANSI61 RGB | 11:41 | 1180 MiB | 403 → 385 | [Both layers](docs/qualification/1.0.0-ansi61.png) · [STM32](docs/qualification/1.0.0-ansi61-stm32.png) |
-| Compact68 RGB | 11:11 | 1206 MiB | 439 → 427 | [Both layers](docs/qualification/1.0.0-compact68.png) · [STM32](docs/qualification/1.0.0-compact68-stm32.png) |
+| Layout | Full build | Peak RSS | Vias | Grouped length | Copper views |
+| --- | ---: | ---: | ---: | ---: | --- |
+| ANSI61 RGB | 11:37 | 1082 MiB | 385 | 54.3% | [Both layers](docs/qualification/1.1.0-ansi61.png) · [STM32](docs/qualification/1.1.0-ansi61-stm32.png) |
+| Compact68 RGB | 10:39 | 1227 MiB | 427 | 53.5% | [Both layers](docs/qualification/1.1.0-compact68.png) · [STM32](docs/qualification/1.1.0-compact68-stm32.png) |
 
-Times cover one full CLI build per layout. The jobs ran concurrently.
-RSS was sampled once per second across each process tree and can miss short
-peaks. Hardware operation and completion on other layouts remain unverified.
+Grouped length is the share of matrix traces within 30 mm of their STM32
+pads along the copper that run together in groups of at least three. It
+counts all four sides and both layers. The report lists pitch and overlap
+thresholds. Each example ran once from KLE with up to two concurrent builds.
+The process-tree RSS samples can miss peaks shorter than one second.
+Time limits may change which placement finishes first. Hardware operation
+has not been verified.
 
 ## Install
 
@@ -78,7 +82,7 @@ setting is independent of the ordered geometry. Standard mode uses
 
 The package includes ANSI61, Compact68 and ST40-derived inputs. Follow
 [the input example](docs/workflows/stm32.md#inputs-and-run) to copy the files.
-Dense 40% and ANSI104 RGB layouts are outside the 1.0.0 qualification scope.
+Dense 40% and ANSI104 RGB layouts are outside this packaged example report.
 
 ## Outputs and acceptance
 

@@ -12,11 +12,11 @@ from .interface_contract import capture_interfaces,mcu_signal_nets
 
 
 def probe_gpio_access(board,cfg,*,deadline,exit_bounds_nm=None):
-    from smilepcb.keyboard_layout import ROW_PINS,COL_PINS
+    from smilepcb.keyboard_layout import matrix_gpio_pool
     from .local_router import LocalRouter,vec
     from .bank_geometry import escape_path,port_outside_bounds
     from smilepcb.native_worker import p
-    chip=next(f for f in board.GetFootprints() if f.GetReference()=='U_MCU');part=next(q for q in cfg['parts'] if q['ref']=='U_MCU');pads={d.GetNumber():d for d in chip.Pads() if d.GetNumber()};safe=set(ROW_PINS)|set(COL_PINS);phases=dict(ordered_nets(cfg));names=set(phases['rows']+phases['columns']);excluded=[];checked=0;certified=[];uncertain=[];witnesses={}
+    chip=next(f for f in board.GetFootprints() if f.GetReference()=='U_MCU');part=next(q for q in cfg['parts'] if q['ref']=='U_MCU');pads={d.GetNumber():d for d in chip.Pads() if d.GetNumber()};safe=matrix_gpio_pool(cfg);phases=dict(ordered_nets(cfg));names=set(phases['rows']+phases['columns']);excluded=[];checked=0;certified=[];uncertain=[];witnesses={}
     oracle=LocalRouter(board,deadline=deadline,compact=True,track_width_nm=board.GetDesignSettings().m_TrackMinWidth or 150000);center=chip.GetPosition()
     for gpio,number in sorted(cfg['mcu_gpio_pads'].items()):
         net=part['nets'][number]
@@ -151,9 +151,15 @@ def prepare_ordered_controller(board,cfg,*,deadline,complete_matrix=False,on_rej
             if unified_controller_plan:
                 from .controller_plan import prepare_unified_sources
                 result['unified_controller_plan']={'accepted':False}
+                supply_options = {}
+                if module_power_ids is not None and component_corridors:
+                    from smilepcb.keyboard_layout import dense_matrix
+                    if dense_matrix(updated) and updated['layout'].get('rgb'):
+                        supply_options = dict(compiled_supply_ids=result['controller_local'].get('power_descendant_ids', ()),
+                                              usb_max_length_nm=usb_max_length_nm)
                 preplanned_source,result['fixed_interfaces'],result['unified_controller_plan']=prepare_unified_sources(
                     board,updated,controller_refs=refs,matrix_nets=names,local_closed=local_closed,deadline=deadline,
-                    exit_bounds_nm=exit_bounds_nm,coherent_via_banks=True,receipt=result['unified_controller_plan'],**({'component_corridors':True} if component_corridors else {}),**({'corridor_valid_until':final_deadline} if module_power_ids is not None else {}))
+                    exit_bounds_nm=exit_bounds_nm,coherent_via_banks=True,receipt=result['unified_controller_plan'],**({'component_corridors':True} if component_corridors else {}),**({'corridor_valid_until':final_deadline} if module_power_ids is not None else {}),**supply_options)
                 local_closed=result['fixed_interfaces']['local_closed']
                 if early_local_ownership is not None:
                     from .collector_preparation import merge_provisional_ownership

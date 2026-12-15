@@ -100,7 +100,7 @@ def remove_tails(board, *, protected, budget_s=30):
     return {'removed_ids':sorted(removed),'trimmed_ids':sorted(trimmed-removed)}
 
 
-def prune_reported_tails(board,findings,*,protected,budget_s=30):
+def prune_reported_tails(board,findings,*,protected,budget_s=30,trims=None):
     """Remove only native-reported tails, preserving the actual pad partition.
 
     Cap-only contacts can be electrically necessary even when native DRC flags
@@ -118,11 +118,16 @@ def prune_reported_tails(board,findings,*,protected,budget_s=30):
             raise ValueError('Reported tail is missing, locked or protected')
         selected.add(uid)
     if not selected:raise ValueError('No reported tails to remove')
+    trims=trims or {}
+    if not trims.keys()<=selected:raise ValueError('Trim outside the reported access set')
     original={frozenset(group) for group in pad_partitions(board,stop)}
     copies={uid:tracks[uid].Duplicate() for uid in selected}
     for uid,item in copies.items():item.SetUuid(p.KIID(uid))
     try:
-        for uid in selected:board.Delete(tracks[uid])
+        for uid in selected-trims.keys():board.Delete(tracks[uid])
+        for uid,shape in trims.items():
+            tracks[uid].SetStart(p.VECTOR2I(*shape['start']))
+            tracks[uid].SetEnd(p.VECTOR2I(*shape['end']))
         if not p.ZONE_FILLER(board).Fill(board.Zones()):raise ValueError('Reported-tail refill failed')
         if {frozenset(group) for group in pad_partitions(board,stop)}!=original:
             raise ValueError('Reported tail is electrically necessary')
@@ -131,10 +136,11 @@ def prune_reported_tails(board,findings,*,protected,budget_s=30):
             raise ValueError('Reported cleanup changed retained objects')
         if time.monotonic()>=stop:raise TimeoutError('Reported-tail cleanup budget exhausted')
     except BaseException:
+        for uid in trims:board.Delete(tracks[uid])
         for item in copies.values():board.Add(item)
         if not p.ZONE_FILLER(board).Fill(board.Zones()):raise ValueError('Cannot restore rejected tail cleanup')
         raise
-    return {'removed_ids':sorted(selected),'pad_partition_preserved':True}
+    return {'removed_ids':sorted(selected-trims.keys()),'trimmed_ids':sorted(trims),'pad_partition_preserved':True}
 
 
 def normalize_shallow_branches(board, *, editable_ids, budget_s=30):

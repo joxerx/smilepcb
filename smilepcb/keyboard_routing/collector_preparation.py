@@ -342,7 +342,7 @@ def prepare_collector_matrix(board,cfg,*,controller_refs,nets,targets,fixed_port
                         on_rejection(board,candidate_cfg,index,trial)
                         captured=True
                     preview={'on_incomplete':capture_pending} if on_rejection and retained_source else {}
-                    matrix=matrix_stage.prepare_matrix(board,candidate_cfg,**preview,row_layer=row,column_layer=column,deadline=stop-2,recovery_deadline=max(deadline,recovery_deadline or deadline)-2,ports=ports,collectors=not retained_source,generated_heads=generated_heads,exit_bounds_nm=exit_bounds_nm,**({'participant_ownership':participants} if participants is not None else {}),**({'corridor_plan':corridor_plan} if corridor_plan is not None else {}))
+                    matrix=matrix_stage.prepare_matrix(board,candidate_cfg,**preview,row_layer=row,column_layer=column,deadline=stop-2,recovery_deadline=max(deadline,recovery_deadline or deadline)-2,ports=ports,collectors=not retained_source,generated_heads=generated_heads,exit_bounds_nm=exit_bounds_nm,**({'participant_ownership':participants,'return_ownership':returned} if participants is not None else {}),**({'corridor_plan':corridor_plan} if corridor_plan is not None else {}))
                 if corridor_plan is not None:
                     prerequisites=sorted(set(prerequisites)|set(matrix.get('component_corridors',{}).get('fixed_prerequisite_ids',())))
                 trial['matrix']=matrix;trial['assignment']=assignment

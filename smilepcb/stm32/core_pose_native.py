@@ -90,7 +90,7 @@ def _lateral_matrix_fit(core_objects, cfg, baseline, lane_pitch):
     return estimate
 
 
-def balance_packed_core(board,cfg,core_objects,baseline_pose,*,deadline,legal,excluded=(),allowed_rotations=(0,90,180,270)):
+def balance_packed_core(board,cfg,core_objects,baseline_pose,*,deadline,legal,excluded=(),allowed_rotations=(0,90,180,270),grid_phase=0,grid_resume=None):
     """Consume the existing four-side search at the actual pre-aux boundary.
 
     Estimates rank proposals. The caller's unchanged Native geometry checker
@@ -120,11 +120,14 @@ def balance_packed_core(board,cfg,core_objects,baseline_pose,*,deadline,legal,ex
             result['matrix_bank_fit'] = matrix_fit(pose, result['side_space_nm'])
             if runways:
                 plan = runways(pose)
+                if excluded and plan and plan.get('paired_lanes', 0) >= 2:
+                    result['paired_lanes'] = plan['paired_lanes']
                 preference = plan['score'] if plan else (0,)*(8 if cfg['layout'].get('rgb') else 7)
                 result['matrix_bank_fit'] = (*preference, *result['matrix_bank_fit'])
         return result
     admission_reserve=min(5,max(.001,(deadline-time.monotonic())*.2))
-    search=balanced_pose_search(oracle.bounds,baseline,coarse_step_nm=max(1,pitch//4),min_step_nm=max(1,process_pitch//4),oracle=measure,deadline=deadline-admission_reserve,max_evaluations=8192,limit=6)
+    if type(grid_phase) is not int or grid_phase not in (0,1,2,3):raise ValueError('Core search grid phase must be 0, 1, 2, or 3')
+    search=balanced_pose_search(oracle.bounds,baseline,coarse_step_nm=max(1,pitch//4),min_step_nm=max(1,process_pitch//4),oracle=measure,deadline=deadline-admission_reserve,max_evaluations=8192,limit=6,grid_phase=grid_phase,grid_resume=grid_resume)
     report={k:deepcopy(v) for k,v in search.items() if k!='samples'}
     report.update(strategy='balanced-four-side-v1',extraction=oracle.extraction,sample_count=len(search['samples']),sample_sha256=_digest(search['samples']),native_rejected=0,native_legal=False)
     report['baseline_metrics']=deepcopy(search['poses'][0]['diagnostics'])
@@ -154,6 +157,12 @@ def balance_packed_core(board,cfg,core_objects,baseline_pose,*,deadline,legal,ex
             row=min(rows,key=lambda q:(_balanced_metrics(q),sum((q['pose']['origin_nm'][i]-baseline['origin_nm'][i])**2 for i in (0,1)),q['pose']['origin_nm']))
             candidates.append(dict(row['pose'],diagnostics={k:v for k,v in row.items() if k not in ('pose','phase','step_nm')}))
             if failed_regions:
+                # An opposite rotation can serve both banks in a rejected
+                # district. Keep that option beside the spatial fallback.
+                paired = [q for q in rows if q.get('paired_lanes')]
+                if paired:
+                    best = min(paired, key=lambda q: (-q['paired_lanes'], _balanced_metrics(q), q['pose']['origin_nm']))
+                    candidates.append(dict(best['pose'], diagnostics={k:v for k,v in best.items() if k not in ('pose','phase','step_nm')}))
                 spatial=min(rows,key=lambda q:(same_region(q['pose']),_balanced_metrics(q),
                     sum((q['pose']['origin_nm'][i]-baseline['origin_nm'][i])**2 for i in (0,1)),q['pose']['origin_nm']))
                 candidates.append(dict(spatial['pose'],diagnostics={k:v for k,v in spatial.items() if k not in ('pose','phase','step_nm')}))
@@ -168,7 +177,12 @@ def balance_packed_core(board,cfg,core_objects,baseline_pose,*,deadline,legal,ex
         if not (failed_regions and runways and cfg['layout'].get('rgb')):return False
         plan=runways(q)
         return not plan or any(abs(arm['x']-arm['start'])<process_pitch for arm in plan['arms'].values())
-    ranked.sort(key=lambda q:(loses_banks(q),same_region(q),*ordinary(q)))
+    def paired_retry(q):
+        lanes = q['diagnostics'].get('paired_lanes', 0)
+        if not lanes:
+            return (1, False, 0)
+        return (0, q['rotation_deg'] in tried_angles, -lanes)
+    ranked.sort(key=lambda q:(loses_banks(q),paired_retry(q),same_region(q),*ordinary(q)))
     # New regions are a preference, never a prohibition. Retain one ordinary
     # fallback within the existing six Native admissions if new regions fail.
     if ordinary_leader is not None and ordinary_leader not in ranked[:6]:

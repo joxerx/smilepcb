@@ -24,6 +24,12 @@ SCRIPTS=Path(__file__).parent
 PACKAGE=SCRIPTS.parent
 
 
+def _next_core_grid_phase(current,stats,*,single_candidate):
+    if (not single_candidate or stats.get('stop_reason')!='no_legal_samples' or
+            stats.get('coverage_complete') is not True):
+        return 0
+    return (current+1)%4
+
 
 def design(*args,**kwargs):
     from smilepcb.keyboard_model import design as call
@@ -211,7 +217,7 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
         stage('normalize',[KICAD_PYTHON,str(scripts/'normalize_core.py'),str(base),normalized,core]+([] if args.preserve_core_routing else ['--reroute-core']),90)
         core_file=base/normalized/'core.kicad_pcb'
     batch=out/'layouts';batch.mkdir()
-    accepted=None;rejected={False:[],True:[]};attempts=[];routed=[];base_angle=None
+    accepted=None;rejected={False:[],True:[]};grid_phase={False:0,True:0};resume={};attempts=[];routed=[];base_angle=None
     for index in range(args.placement_attempts):
         mirror=bool(index//4) if args.routing_candidates>1 else bool(index%2)
         if args.routing_candidates==1 and args.placement_attempts>1 and _prefer_front(
@@ -233,6 +239,8 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
         result=worker(scripts/'place.py',{'project':str(project),'core':str(core_file),'budget_s':args.placement_budget_s if args.native_staged else 80,
             'access_budget_s':70,'require_controller_access':not (args.joint_controller or args.joint_board or args.native_staged),'fanout_rows':3 if args.native_staged else 0,'mirror_core':mirror,'excluded_core_poses':rejected[mirror],
             'core_rotation_deg':((base_angle+90*(index%4))%360 if args.routing_candidates>1 and base_angle is not None else None),
+            'core_grid_phase':grid_phase[mirror],
+            **({'core_grid_resume':resume[mirror]} if resume.get(mirror) else {}),
             'optimize_matrix_gpio':args.optimize_matrix_gpio,'prepare_ordered_controller':args.native_staged,'complete_collector_matrix':args.native_staged,'process_profile':args.process_profile,'routing_quality':args.routing_quality,'generation_profile':STAGED_GENERATION_PROFILE if args.native_staged else 'native',
             **({'usb_max_length_nm':args.usb_max_length_nm} if hasattr(args,'usb_max_length_nm') else {}),
             **({'core_module':deepcopy(prepared_core)} if prepared_core is not None else {}),
@@ -240,6 +248,13 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
             **({'component_corridors':True} if getattr(args,'component_corridors',False) else {}),
             **({'unified_controller_plan':True} if getattr(args,'unified_controller_plan',False) else {})},attempt/'placement.log',timeout_s=args.placement_budget_s+20 if args.native_staged else 90)
         (attempt/'placement.json').write_text(json.dumps(result,indent=2)+'\n')
+        stats=result.get('search',{}).get('stats',{})
+        retry = (args.routing_candidates==1 and stats.get('stop_reason')=='no_legal_samples'
+                 and stats.get('coarse_stop_reason')=='time_reserve'
+                 and stats.get('coverage_complete') is False)
+        resume[mirror] = stats.get('retry_prefix') if retry else None
+        if not resume[mirror]:
+            grid_phase[mirror]=_next_core_grid_phase(grid_phase[mirror],stats,single_candidate=args.routing_candidates==1)
         if args.native_staged and result.get('generation_profile')!=STAGED_GENERATION_PROFILE:
             raise ValueError('Placement generation profile differs from requested policy')
         attempts.append({'index':index,'face':result['core_face'],'pose':result['core_pose'],'status':result['status'],

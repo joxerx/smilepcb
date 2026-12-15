@@ -18,7 +18,7 @@ from smilepcb import schematic as s
 from smilepcb.lab_tools import worker,rule_checks
 from smilepcb.keyboard_build import BRIDGE
 from smilepcb.routing_exchange import canonical_dsn,split_junctions,explicit_plane_routing,freerouting_route_modes
-from smilepcb.keyboard_exchange import adapt_npth_keepouts,polygonize_circles,guard_milled_edges
+from smilepcb.keyboard_exchange import adapt_npth_keepouts,polygonize_circles,guard_milled_edges,effective_hole_clearance_nm
 from smilepcb.keyboard_routing.generated_seed import validate_manifest
 from smilepcb.keyboard_routing.generated_provenance import tracked_worker,inventory
 from smilepcb.stm32.route import recover_preplane_signals
@@ -168,7 +168,8 @@ pre=preflight_command(cmd,result_json=route/'preflight-result.json')
 with (route/'preflight.log').open('w') as log:subprocess.run(pre,stdout=log,stderr=subprocess.STDOUT,timeout=30,check=True)
 stats=json.loads((route/'preflight-result.json').read_text())['board_statistics'];(route/'preflight-summary.json').write_text(json.dumps(stats,indent=2)+'\n');print('router preflight',stats.get('clearance_violations'),flush=True)
 conflicts=stats.get('clearance_violations',{})
-hole_floor=max(round(e['hole_clearance_um']*1000),round(json.loads((project/'keyboard.kicad_pro').read_text())['board']['design_settings']['rules']['min_hole_clearance']*1000000))
+rules=json.loads((project/'keyboard.kicad_pro').read_text())['board']['design_settings']['rules']
+hole_floor=effective_hole_clearance_nm(e['hole_clearance_um'],rules)
 def audit_router_input(expected_count):
     tag='fixed-input'
     diagnostic=preflight_command(cmd,result_json=route/(tag+'-result.json'))

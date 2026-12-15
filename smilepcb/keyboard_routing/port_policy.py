@@ -43,7 +43,8 @@ class PortPolicy:
             q=self.ports[index]
             a=tuple(q['exit_nm']);origin=terminal_origin(q);d=tuple(a[i]-origin[i] for i in (0,1));g=math.gcd(*d)
             if not g:raise ValueError('Controller launch requires a physical departure heading')
-            z=tuple(a[i]+d[i]//g*500000 for i in (0,1));item=self.items[q.get('terminal_id') or q.get('via_id')]
+            run = 2000000 if q.get("_guard_field_exit") is True else 500000
+            z=tuple(a[i]+d[i]//g*run for i in (0,1));item=self.items[q.get('terminal_id') or q.get('via_id')]
             width=item.GetWidth() if item.GetClass()=='PCB_TRACK' else self.track_width
             shape=p.SHAPE_SEGMENT(vec(a),vec(z),width);bb=shape.BBox();gap=max(self.launch_gap,self.net_clearances.get(q['net'],self.launch_gap));bounds=(bb.GetLeft()-gap,bb.GetTop()-gap,bb.GetRight()+gap,bb.GetBottom()+gap)
             row=(index,q['net'],shape,gap,bounds)

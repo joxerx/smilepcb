@@ -115,3 +115,17 @@ def test_pair_launch_stops_at_obstacle_on_either_lane_in_all_directions():
     assert trial.pair_reach((0,28), [(1,-4),(-1,-4)]) == 4
     assert trial.pair_reach((0,-4), [(4,-1),(4,1)]) == 10
     assert trial.pair_reach((4,1), [(4,-1),(4,1)]) == 0
+
+
+def test_retry_values_columns_beyond_both_launches_not_empty_edge_space():
+    field = FieldRunways([0,20,40,60,80,100],20,1,[])
+    banks = {s: [(str(i),dx,i) for i in range(3)] for s,dx in [('W',-4),('E',4)]}
+    center = field.plan((50,0),banks)
+    edge = field.plan((90,0),banks)
+    assert center['arms']['E']['reach'] == edge['arms']['E']['reach']
+    assert field.paired_lanes(center) == 2
+    assert field.paired_lanes(edge) == 0
+    assert field.paired_lanes(field.plan((10,0),banks)) == 0
+    assert field.paired_lanes(dict(center,overflow=1)) == 0
+    center['arms']['E']['x'] = center['arms']['E']['start']
+    assert field.paired_lanes(center) == 0

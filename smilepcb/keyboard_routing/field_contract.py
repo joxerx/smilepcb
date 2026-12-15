@@ -190,12 +190,13 @@ def guarded(request,operation):
         expected=retire_prerequisites(contract,request['findings'],
             generated_ids=request.get('generated_ids',()),protected_ids=hard)
         selected=reported_ids(request['findings']);before=snapshot(entry)
-        checked={**request,'protected_ids':sorted(set(request.get('protected_ids',()))|
-            set(expected['tracks'])|set(expected['prerequisite_tracks'])|(sources&before['tracks'].keys()))}
+        trims={uid:expected['tracks'][uid] for uid in selected & expected['tracks'].keys()}
+        checked={**request,'access_trims':trims,'protected_ids':sorted(set(request.get('protected_ids',()))|
+            (expected['tracks'].keys()-selected)|set(expected['prerequisite_tracks'])|(sources&before['tracks'].keys()))}
         try:
             result=operation(checked)
             candidate=p.LoadBoard(str(path));after=snapshot(candidate)
-            require_exact_tail_delta(before,after,selected)
+            require_exact_tail_delta(before,after,selected,trims=trims)
             verify_native(candidate,expected)
             if receipt_path.read_bytes()!=original_receipt:
                 raise ValueError('Tail worker changed its own field receipt')
@@ -205,7 +206,7 @@ def guarded(request,operation):
             raise
         result['matrix_field_preserved']=True
         result['retired_prerequisite_tail_ids']=sorted(selected&set(contract.get('prerequisite_tracks',{})))
-        result['retired_access_tail_ids']=sorted(selected&set(contract['tracks']))
+        result['retired_access_tail_ids']=sorted((selected&set(contract['tracks']))-trims.keys())
         return result
     checked={**request,'protected_ids':sorted(set(request.get('protected_ids',()))|set(ids))}
     try:

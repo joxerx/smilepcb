@@ -19,7 +19,7 @@ def connector_shortfall(center, heading, bounds, span):
 
 
 def module_reservations(pads,count,center,layer,span,width):
-    windows = module_guides(pads,count,0,span)
+    windows = module_guides(pads,count,0,span,allow_spill=True)
     obstacles=[]
     for i,(x,y) in enumerate(pads):
         if not any(l<=x<=r and t<=y<=b for l,t,r,b in windows):
@@ -51,7 +51,7 @@ def supply_origin(own, contacts, fallback):
     return tuple(round(sum(coords)/len(goals)) for coords in zip(*goals)),sorted(groups)
 
 
-def module_guides(pads, count, margin, span):
+def module_guides(pads, count, margin, span, *, allow_spill=False):
     """Reserve opposing GPIO windows while the local support parts can still move."""
     pairs = []
     for axis in (0, 1):
@@ -60,11 +60,13 @@ def module_guides(pads, count, margin, span):
             if abs(pad[axis]) > abs(pad[1-axis]):
                 banks[pad[axis] > 0].append(pad)
         sizes = list(map(len,banks))
-        if min(sizes) and sum(sizes) >= count:
-            pairs.append((min(sizes), sum(sizes), axis, banks))
+        if min(sizes) and (sum(sizes) >= count or (allow_spill and min(sizes) >= 3)):
+            # Full coverage wins. With overflow, reserve the pair that fits
+            # the most pins, leaving the two other edges for rows and spill.
+            pairs.append((sum(sizes) >= count, min(sizes), sum(sizes), axis, banks))
     if not pairs:
         return []
-    _, _, axis, banks = max(pairs)
+    _, _, _, axis, banks = max(pairs)
     guides = []
     for bank, edge in zip(banks, (-span,span)):
         tangents = [p[1-axis] for p in bank]
@@ -130,8 +132,26 @@ class FieldRunways:
         return dict(pins=[pin for pin,_,_ in window], reach=reach, x=x+sign*stop,
                     start=x+window[0][1], top=y+window[0][2], bottom=y+window[-1][2])
 
+    def paired_lanes(self, plan):
+        """How many lanes on *each* side have destinations past the launch?"""
+        if plan.get('overflow'):
+            return 0  # Third-bank assignment is still unknown.
+        counts = []
+        for side, sign in (('W', -1), ('E', 1)):
+            arm = plan['arms'][side]
+            if sign * (arm['x'] - arm['start']) < self.key_pitch // 3:
+                return 0
+            targets = sum(sign * (x - arm['x']) >= 0 for x in self.columns)
+            counts.append(min(targets, len(arm['pins'])))
+        return min(counts)
+
     def plan(self, center, banks):
-        count = len(self.columns)
+        # A long matrix may need a third edge. The two opposing windows
+        # are still useful even when they cannot hold every column.
+        capacity = sum(len(banks[s]) for s in ('W','E'))
+        count = min(len(self.columns), capacity)
+        if count < len(self.columns) and min(map(len, banks.values())) < 3:
+            return None
         minimum = max(1, count-len(banks['E']))
         maximum = min(len(banks['W']), count-1)
         if minimum > maximum:
@@ -148,6 +168,11 @@ class FieldRunways:
         score = (-min(sufficient,*capped)//self.pad_pitch,
                  abs(center[0]-self.midpoint)//self.key_pitch, abs(west-split),
                  -min(capped)//self.pad_pitch, abs(center[0]-self.midpoint)//self.pad_pitch, -sum(capped))
+        overflow = len(self.columns) - count
+        if overflow:
+            # Prefer more lateral pins on equal access, retain both sides.
+            return dict(arms=arms, score=(score[0], overflow, *score[2:]),
+                        overflow=overflow)
         return dict(arms=arms, score=score)
 
 
@@ -162,6 +187,55 @@ def choose_columns(plan, banks, count):
     if len(result) == len(set(result)) == count:
         return result
     return None
+
+
+def split_overflow(plan, banks, rows, columns, uncertain, unwitnessed, facing):
+    """Allocate a third edge in physical order without sharing any pin.
+
+    The lateral arms name the actual pins reserved at placement. Remaining
+    pins may have to serve both families, so do not allocate an entire edge
+    to one family when doing so would strand the other. Keep each split at
+    an end of an edge, preferring certified GPIOs.
+    """
+    from itertools import combinations
+    extra = plan.get('overflow', 0)
+    if not extra or extra >= columns:
+        return None
+    lateral = choose_columns(plan, banks, columns - extra)
+    if not lateral:
+        return None
+    chosen = set(lateral)
+    if len(chosen) != len(lateral):
+        return None
+    free = [(side, g) for side in ('N', 'S','W','E')
+            for g in banks.get(side, ()) if g not in chosen]
+    if len(free) < rows + extra:
+        return None
+    # The first choice of pins can be made independently of their roles.
+    # A stable sort preserves the physical order among equivalent pads.
+    rank = lambda pair: (pair[1] in uncertain, pair[1] in unwitnessed)
+    used = {pin for _,pin in sorted(free, key=rank)[:rows+extra]}
+    remaining = [(side,pin) for side,pin in free if pin in used]
+    # Enumerate counts per edge, not combinations of arbitrary pin subsets.
+    stripes = [(side,[pin for s,pin in remaining if s==side])
+               for side in ('N','S','W','E')]
+    best = None
+    for cuts in combinations(range(rows+3),3):
+        dividers = (-1, *cuts, rows+3)
+        counts = [b-a-1 for a,b in zip(dividers,dividers[1:])]
+        if any(n>len(pins) for n,(_,pins) in zip(counts,stripes)):
+            continue
+        row_pins, spill = [], []
+        for n,(side,pins) in zip(counts,stripes):
+            row_pins.extend(pins[:n])
+            spill.extend(pins[n:])
+        cost = (sum(pin in unwitnessed for pin in row_pins),
+                sum(0<n<len(pins) for n,(_,pins) in zip(counts,stripes)),
+                sum(n for n,(side,_) in zip(counts,stripes) if side!=facing),
+                sum(n>0 for n in counts), tuple(counts))
+        if best is None or cost < best[0]:
+            best = cost, dict(rows=row_pins, cols=lateral+spill)
+    return best[1] if best else None
 
 
 def spare_row_banks(banks,columns,uncertain):
@@ -200,6 +274,7 @@ def runway_estimator(oracle, cfg, objects, baseline, key_pitch, track_width):
         columns[key['matrix'][1]].append(round(key['center_mm'][0]*1e6))
     field = FieldRunways([median(xs) for xs in columns.values()], key_pitch, pitch, obstacles)
     offset = center.x-baseline['origin_nm'][0], center.y-baseline['origin_nm'][1]
+    max_lateral = max(sum(abs(q[axis]) > abs(q[1-axis]) for _, *q in pins) for axis in (0,1))
     rotated = {}
     def estimate(pose):
         angle = pose['rotation_deg']-baseline['rotation_deg']
@@ -213,6 +288,10 @@ def runway_estimator(oracle, cfg, objects, baseline, key_pitch, track_width):
                 bank.sort(key=lambda item: item[2])
             rotated[angle] = banks
         location = tuple(a+b for a,b in zip(pose['origin_nm'], _turn(offset,angle)))
+        # Do not let a partial pair displace an existing complete proposal
+        # on layouts for which the opposite orientation already fits.
+        if len(columns) <= max_lateral and sum(map(len,rotated[angle].values())) < len(columns):
+            return None
         result=field.plan(location, rotated[angle])
         if result:
             pair=[_turn(p,angle) for p in usb]
@@ -220,6 +299,7 @@ def runway_estimator(oracle, cfg, objects, baseline, key_pitch, track_width):
             if cfg['layout'].get('rgb'):
                 free=field.pair_reach(location,pair) if len(pair)==2 else 0
                 result['usb_launch_nm']=free
+                result['paired_lanes']=field.paired_lanes(result)
                 capacity,*balance=result['score']
                 result['score']=(shortfall//pitch,capacity,-(free//pitch),*balance)
             else:

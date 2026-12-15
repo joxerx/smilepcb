@@ -108,7 +108,7 @@ def select_usb_placement(board, connector, cfg, *, preferred_nm, legal, deadline
     rebuilt from the final fixed footprints and imported copper before entry.
     The caller supplies an absolute deadline within its existing placement cap.
     """
-    from smilepcb.usb_policy import resolve_usb_max_length_nm
+    from smilepcb.usb_policy import resolve_usb_max_length_nm, usb_trial_limits
     max_length_nm=resolve_usb_max_length_nm(max_length_nm)
     before = snapshot(board); initial = _pose(connector, board)
     if fixed_pose is not None and initial != fixed_pose:
@@ -146,7 +146,9 @@ def select_usb_placement(board, connector, cfg, *, preferred_nm, legal, deadline
             trial = {'pose': _pose(connector, board), 'accepted': False}
             result['trials'].append(trial)
             began = time.monotonic()
-            proof = route_controller_usb(board, deadline=min(deadline, began+4),max_length_nm=max_length_nm)
+            corridor, finish = usb_trial_limits(began, deadline)
+            proof = route_controller_usb(board, deadline=finish, common_until=corridor,
+                                         max_length_nm=max_length_nm)
             trial.update(accepted=proof['accepted'], elapsed_s=time.monotonic()-began)
             if not proof['accepted']:
                 trial['reason'] = proof.get('reason', 'USB proof rejected')

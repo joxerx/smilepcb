@@ -432,7 +432,14 @@ def route_components(board,router,nets,*,interface_refs=(),required_pad_ids=None
         elif b_source and not a_source or a_source==b_source and len(bb)<len(aa):aa,bb=bb,aa
         end=min(outer or float('inf'),time.monotonic()+getattr(router,'connection_budget_s',5));searches=[]
         ok,proposal=pad_face_proposal(a,b,nodes[a[0]]['net'],end)
-        if not ok:ok=attempt(aa,bb,nodes[a[0]]['net'],end,'primary',searches)
+        # On the fine retry two free ends can have very different escape
+        # costs and grid origins. Keep a third of the existing deadline
+        # for the other end, without cutting a constrained launch short.
+        primary_end=end
+        if (not ok and getattr(router,'reserve_reverse',False) and not finer_grid_steps
+                and not (a_source or b_source or interface_refs or required_pad_ids)):
+            primary_end=end-max(0,end-time.monotonic())/3
+        if not ok:ok=attempt(aa,bb,nodes[a[0]]['net'],primary_end,'primary',searches)
         deferred=not ok and bool(finer_grid_steps) and getattr(router,'last_search',{}).get('reason')=='frontier_exhausted'
         if not ok and not deferred and time.monotonic()<end and not router.expired():
             ok=attempt(bb,aa,nodes[a[0]]['net'],end,'reverse',searches)

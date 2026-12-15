@@ -68,8 +68,14 @@ def plan_banks(world, groups, rails, board, deadline):
         for pad in fp.Pads():
             if pad.GetNetname():targets.setdefault(pad.GetNetname(),[]).append(pad.GetPosition().x)
     proposals={}
-    for (_,sign),rows in sorted(banks.items()):
-        if len(rows)<3:continue
+    # A difficult first side cannot consume the entire planning window.
+    # Return unused time to the following bank.
+    ordered = [(k, v) for k,v in sorted(banks.items()) if len(v) >= 3]
+    for index, ((_,sign),rows) in enumerate(ordered):
+        now = time.monotonic()
+        if now >= deadline:
+            break
+        until = now + (deadline-now)/(len(ordered)-index)
         rows.sort(key=lambda r:r[2][1])
         centers=[r[2] for r in rows]
         ctrl=rows[0][1].GetParentFootprint()
@@ -79,15 +85,19 @@ def plan_banks(world, groups, rails, board, deadline):
         distances=[int((median(targets.get(pad.GetNetname()) or [cx])-cx)*sign)
                    for _,pad,_ in rows]
         span=max(abs(rails[q.GetNumber()]-cx) for _,q,_ in rows)
-        if sorted(distances)[-3]<=span:continue
+        # A nearby column can peel early. Do not discard the entire
+        # opposing window just because its third target lies inside span.
+        if sorted(distances)[-3] <= 0:
+            continue
         memo={}
         def clear(i,a,z):
-            if distances[i]<reach:return False
-            if (z[0]-cx)*sign>reach and distances[i]>2*span:
+            if distances[i] < reach:
+                return False
+            if reach >= floor and (z[0]-cx)*sign>reach and distances[i]>2*span:
                 # The first branch must not leave the remaining bank facing
                 # a socket at the very next step.
                 z=(cx+sign*max(reach+step,2*span+step),z[1])
-            key=i,a,z
+            key=reach,i,a,z
             if key not in memo:
                 net=rows[i][1].GetNetname()
                 memo[key]=world.clear(p.SHAPE_SEGMENT(vec(a),vec(z),world.track_width),face,net)
@@ -99,8 +109,18 @@ def plan_banks(world, groups, rails, board, deadline):
         selected={}
         for reach in sorted({limit,2*span,floor,*(x-step for x in distances)},reverse=True):
             if not floor<=reach<=limit:continue
-            paths=candidates(centers,sign,cx,reach,step,clear,deadline=deadline)
+            paths=candidates(centers,sign,cx,reach,step,clear,deadline=until)
             if paths and len(paths)>len(selected):selected=paths
-            if len(selected)>=sum(x>=floor for x in distances) or time.monotonic()>=deadline:break
+            if len(selected)>=sum(x>=floor for x in distances) or time.monotonic()>=until:break
+        if not selected:
+            # Even with no long straight available, try a common shoulder
+            # before the first branch. Never shorten a discovered long bank.
+            for reach in (span+2*step, span):
+                if time.monotonic() >= until or reach <= max(abs(a[0]-cx) for a in centers):
+                    break
+                paths = candidates(centers,sign,cx,reach,step,clear,deadline=until)
+                if paths:
+                    selected = paths
+                    break
         proposals.update({rows[i][0]:path for i,path in selected.items()})
     return proposals

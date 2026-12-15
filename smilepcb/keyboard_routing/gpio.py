@@ -2,15 +2,16 @@
 from collections import defaultdict
 from smilepcb.native_worker import p
 from smilepcb.controller_gpio import assign_matrix_gpio
-from smilepcb.keyboard_layout import ROW_PINS,COL_PINS
 
 
 def apply_matrix_gpio(board,cfg,*,excluded_gpios=(),banked=False,preferred_banks=(),uncertain_gpios=(),unwitnessed_gpios=()):
+    from smilepcb.keyboard_layout import matrix_gpio_pool
+    safe=matrix_gpio_pool(cfg)
     chip=next(f for f in board.GetFootprints() if f.GetReference()=='U_MCU')
     part=next(part for part in cfg['parts'] if part['ref']=='U_MCU')
     names={part['nets'][cfg['mcu_gpio_pads'][g]] for group in ('rows','cols') for g in cfg['layout']['gpio'][group]}
     assignable={part['nets'][number] for gpio,number in cfg['mcu_gpio_pads'].items()
-                if gpio in set(ROW_PINS)|set(COL_PINS) and
+                if gpio in safe and
                 (part['nets'][number] in names or part['nets'][number].startswith('NC_') or
                  number in part.get('no_connect',()) and part['nets'][number].startswith('unconnected-'))}
     if any(t.GetNetname() in assignable for t in board.GetTracks()):
@@ -27,7 +28,7 @@ def apply_matrix_gpio(board,cfg,*,excluded_gpios=(),banked=False,preferred_banks
     centroids={net:tuple(round(sum(v[i] for v in rows)/len(rows)) for i in (0,1)) for net,rows in targets.items()}
     banks=None
     if banked:
-        banks={s:[] for s in ('N','E','S','W')};center=chip.GetPosition();safe=set(ROW_PINS)|set(COL_PINS)
+        banks={s:[] for s in ('N','E','S','W')};center=chip.GetPosition()
         for gpio,point in locations.items():
             number=cfg['mcu_gpio_pads'][gpio]
             if gpio not in safe or part['nets'][number] not in assignable:continue
@@ -65,6 +66,8 @@ def apply_exit_assignment(board,cfg,ports,*,deadline,net_mapping=None,assignment
     from .completion import pad_partitions
     if time.monotonic()>=deadline:raise TimeoutError('Final GPIO assignment deadline exhausted')
     phases=dict(ordered_nets(cfg));families={n:f for f in ('rows','columns') for n in phases[f]};names=set(families)
+    from smilepcb.keyboard_layout import matrix_gpio_pool
+    safe=matrix_gpio_pool(cfg)
     chip=next(f for f in board.GetFootprints() if f.GetReference()=='U_MCU');all_pads=list(chip.Pads())
     targets=defaultdict(list)
     for fp in board.GetFootprints():
@@ -77,7 +80,7 @@ def apply_exit_assignment(board,cfg,ports,*,deadline,net_mapping=None,assignment
     mapping=validate_exit_mapping(mapping,families,[q['net'] for q in ports],assignment_scope=assignment_scope)
     before=snapshot(board);tracks={t.m_Uuid.AsString():t for t in board.GetTracks()};owned={};graph=copper_graph(board,set(mapping),deadline)
     ids={n['item'].m_Uuid.AsString():i for i,n in enumerate(graph['nodes'])};mcu_ids={d.m_Uuid.AsString():d for d in all_pads if d.GetNumber()}
-    safe=set(ROW_PINS)|set(COL_PINS);gpios={num:g for g,num in cfg['mcu_gpio_pads'].items()}
+    gpios={num:g for g,num in cfg['mcu_gpio_pads'].items()}
     if assignment_scope=='matrix':
         selected=[g for role in ('rows','cols') for g in cfg['layout']['gpio'][role]]
         if len(selected)!=len(set(selected)) or not set(selected)<=safe:

@@ -8,6 +8,19 @@ CIRCLE_SIDES=64
 CIRCLE_ROUNDING_GUARD_UM=.02
 
 
+def effective_hole_clearance_nm(native_um, rules):
+    """KiCad may omit unchanged defaults in the project saved before DSN export."""
+    if type(native_um) not in (int, float) or not math.isfinite(native_um) or native_um <= 0:
+        raise ValueError('Missing native hole clearance')
+    floor = round(native_um * 1_000)
+    if 'min_hole_clearance' not in rules:
+        return floor
+    project_mm = rules['min_hole_clearance']
+    if type(project_mm) not in (int, float) or not math.isfinite(project_mm) or project_mm < 0:
+        raise ValueError('Invalid project hole clearance')
+    return max(floor, round(project_mm * 1_000_000))
+
+
 def npth_exchange_clearance_nm(native_clearance_nm,hole_diameter_nm,*,router_clearance_nm=150000):
     """Generated circular-hole gap enclosing DSN compensation and rounding."""
     if any(type(v) is not int or v<=0 for v in (native_clearance_nm,hole_diameter_nm,router_clearance_nm)):

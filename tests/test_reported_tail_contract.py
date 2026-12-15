@@ -75,3 +75,46 @@ def test_any_extra_copper_delta_is_rejected():
   elif kind=='pad':a['footprints']={}
   else:b['tracks']['tail']['locked']=True
   with pytest.raises(ValueError):require_exact_tail_delta(b,a,{'tail'})
+
+
+def junction(reverse=False):
+    old=matrix_access_contract('column_access')
+    tracks=old['tracks']
+    old['footprints']={}
+    ends=[[0,4000000],[4000000,0]]
+    if reverse:ends.reverse()
+    tracks['access'].update(start=ends[0],end=ends[1],layer=0,width=150000)
+    tracks['peer'].update(start=[-1000000,4000000],end=[0,4000000],layer=0,width=150000)
+    for i in [1,3]:
+        key='fork'+str(i)
+        old['roles'][key]='column_access'
+        tracks[key]=dict(tracks['peer'],start=[1000000*i,1000000*(4-i)],end=[1000000*i,4400000])
+    return old
+
+
+@pytest.mark.parametrize('reverse',[False,True])
+def test_reported_access_only_shortens_to_last_exact_junction(reverse):
+    from smilepcb.keyboard_routing.reported_tail_contract import trimmed_bindings
+    old=junction(reverse)
+    result=retire_prerequisites(old,findings('access'),generated_ids={'access'},protected_ids=set())
+    key='start' if reverse else 'end'
+    expected=deepcopy(old)
+    expected['tracks']['access'][key]=[3000000,1000000]
+    assert result==expected
+    raw={'access':{'net':'signal','shape':['segment',[key,4,0],['layer','F.Cu']]}}
+    delta=trimmed_bindings(raw,old,result,{'access'})
+    assert delta['access']['shape'][1]==[key,3,1]
+    require_exact_tail_delta(old,result,{'access'},trims={'access':expected['tracks']['access']})
+    for field,value in [('width',200000),(key,[2000000,2000000]),('layer',2)]:
+        bad=deepcopy(result)
+        bad['tracks']['access'][field]=value
+        with pytest.raises(ValueError):
+            require_exact_tail_delta(old,bad,{'access'},trims={'access':expected['tracks']['access']})
+
+
+@pytest.mark.parametrize('change',[{'net':'other'},{'layer':2},{'start':[3000001,1000000]}])
+def test_trim_ignores_nearby_or_unrelated_branch(change):
+    old=junction()
+    old['tracks']['fork3'].update(change)
+    result=retire_prerequisites(old,findings('access'),generated_ids={'access'},protected_ids=set())
+    assert result['tracks']['access']['end']==[1000000,3000000]

@@ -9,7 +9,7 @@ from .local_router import LocalRouter
 from .generation import current_generation_profile
 
 
-def route_controller_usb(board,*,deadline,max_length_nm=...):
+def route_controller_usb(board,*,deadline,max_length_nm=...,common_until=None):
     from smilepcb.usb_policy import resolve_usb_max_length_nm
     max_length_nm=resolve_usb_max_length_nm(max_length_nm)
     before=snapshot(board);fps={f.GetReference():f for f in board.GetFootprints()};layer=fps['U_MCU'].GetLayer();result={'accepted':False,'acceptance_context':{'max_length_nm':max_length_nm}}
@@ -21,6 +21,8 @@ def route_controller_usb(board,*,deadline,max_length_nm=...):
             # Reserve half of this caller's existing allowance for legacy
             # proposals and proof; an optional corridor never renews a budget.
             common_deadline=time.monotonic()+max(0,(deadline-time.monotonic())/2)
+            if common_until is not None:
+                common_deadline=min(common_deadline, common_until)
             pair=try_common_pair(board,('USB_DP','USB_DM'),source_ref='U_MCU',target_ref='J_UDB',layer=layer,deadline=common_deadline,max_length_nm=max_length_nm)
         if pair is None:
             pair=try_joint_pair(board,('USB_DP','USB_DM'),source_ref='U_MCU',target_ref='J_UDB',layer=layer,deadline=deadline,max_length_nm=max_length_nm)

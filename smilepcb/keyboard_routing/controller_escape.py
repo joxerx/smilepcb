@@ -365,6 +365,10 @@ def route_controller_escapes(board,*,controller_refs,mcu_refs,include_nets,exit_
         result.update(groups=len(groups),generation_profile=world.generation.name,track_width_nm=world.track_width,
                       effective_clearance_nm=world.minimum_clearance,net_clearances_nm=dict(world.net_clearances))
         pending=deque(sorted(groups,key=lambda key:scarcity[key]));attempts=Counter();pairs=Counter();ripups=0
+        # The exit of a congested bank may face an immovable part rather
+        # than a prior GPIO. Keep all completed peers and vary the lattice
+        # only for a blocked owner. No retry can extend routing_stop.
+        detours=set()
         while pending:
             if time.monotonic()>=routing_stop:raise TimeoutError('Controller escape shared routing deadline')
             owner=pending.popleft();group=groups[owner];attempts[owner]+=1
@@ -372,6 +376,10 @@ def route_controller_escapes(board,*,controller_refs,mcu_refs,include_nets,exit_
                 owner_search_cutoff=min(routing_stop,time.monotonic()+search_budget_s)
                 world=_EscapeRouter(board,deadline=owner_search_cutoff,bounds=group['bounds'],necks=necks,routed=routed,
                                     clearance_nm=clearance_nm,search_budget_s=search_budget_s)
+                if owner in detours:
+                    world.heuristic_weight=3
+                    world.grid_step=world.grid_step*3//2
+                    world.necks=()
                 world.routing_penalty=_history_penalty(history.get(owner,()),world.via_cost_nm)
                 starts=[(xy(d.GetPosition()),face) for d in group['pads'] for face in (p.F_Cu,p.B_Cu) if d.IsOnLayer(face)]
                 remaining_expansions=world.search_expansion_limit;owner_hits=Counter()
@@ -390,7 +398,7 @@ def route_controller_escapes(board,*,controller_refs,mcu_refs,include_nets,exit_
                        or _try_rail(world,group,column_rails))) or attempt_search()
                 neck_hits=[(uid,count) for uid,count in owner_hits.most_common() if uid.startswith('neck:') and count>0]
                 remaining=owner_search_cutoff-time.monotonic()
-                if not okay and neck_hits and remaining>0 and remaining_expansions>0:
+                if not okay and owner not in detours and neck_hits and remaining>0 and remaining_expansions>0:
                     # Hypothetical peer necks are a search preference. Actual
                     # copper and live port reservations still use Native checks.
                     relaxation=dict(event='relax_future_necks',owner=owner,net=group['net'],attempt=attempts[owner],
@@ -463,11 +471,26 @@ def route_controller_escapes(board,*,controller_refs,mcu_refs,include_nets,exit_
             events.append({'event':'blocked','net':group['net'],'owner':owner,'search':world.last_search,
                            'collision_ids':world.hits.most_common(30),'movable_owners':counts.most_common()})
             movable=[key for key in counts if pairs[owner,key]<2]
-            if not movable or ripups>=max_ripups or attempts[owner]>=4:
+            stuck = not movable or ripups>=max_ripups or attempts[owner]>=4
+            if (stuck and column_rails and owner not in detours and
+                    world.last_search.get('reason') in ('expansion_budget','search_budget') and
+                    routing_stop-time.monotonic() > 1):
+                detours.add(owner)
+                events.append(dict(event='alternate_escape',net=group['net'],kept=len(ports),
+                                   previous=world.last_search['reason']))
+                pending.appendleft(owner)
+                continue
+            if stuck:
                 raise ValueError('No admissible owned controller reroute' if not movable else 'Controller reroute budget exhausted')
-            victim=max(movable,key=lambda key:(counts[key],groups[key]['net'],key));removed=set(ports[victim]['added_ids'])
+            ranked=sorted(movable,key=lambda key:(counts[key],groups[key]['net'],key),reverse=True)
+            # If displacing a single peer made the same owner fail again,
+            # reopen a second directly competing peer in the same transaction.
+            size=2 if attempts[owner]>1 and column_rails else 1
+            victims=ranked[:min(size,max_ripups-ripups)]
+            by_id={uid:key for key in victims for uid in ports[key]['added_ids']}
+            removed=set(by_id)
             if removed & before['tracks'].keys():raise ValueError('Controller reroute claimed retained copper')
-            remembered=[]
+            remembered={key:[] for key in victims}
             for track in list(board.GetTracks()):
                 uid=track.m_Uuid.AsString()
                 if uid not in removed:continue
@@ -475,15 +498,20 @@ def route_controller_escapes(board,*,controller_refs,mcu_refs,include_nets,exit_
                 # the blocked search, never every pass or retained source.
                 if world.hits.get(uid,0)>0:
                     if isinstance(track,p.PCB_VIA):
-                        remembered.extend((face,p.SHAPE_CIRCLE(vec(xy(track.GetPosition())),track.GetWidth()//2))
+                        remembered[by_id[uid]].extend((face,p.SHAPE_CIRCLE(vec(xy(track.GetPosition())),track.GetWidth()//2))
                                           for face in (p.F_Cu,p.B_Cu))
                     else:
-                        remembered.append((track.GetLayer(),p.SHAPE_SEGMENT(track.GetStart(),track.GetEnd(),track.GetWidth())))
+                        remembered[by_id[uid]].append((track.GetLayer(),p.SHAPE_SEGMENT(track.GetStart(),track.GetEnd(),track.GetWidth())))
                 board.Delete(track)
-            history.setdefault(victim,[]).extend(remembered)
-            del ports[victim];del plans[victim];routed.remove(victim);board.BuildConnectivity()
-            pairs[owner,victim]+=1;ripups+=1;pending.appendleft(victim);pending.appendleft(owner)
-            events.append({'event':'ripup','owner':owner,'displaced':victim,'removed':len(removed),'history_objects':len(remembered)})
+            for victim in reversed(victims):
+                history.setdefault(victim,[]).extend(remembered[victim])
+                events.append({'event':'ripup','owner':owner,'displaced':victim,
+                               'removed':len(ports[victim]['added_ids']),'history_objects':len(remembered[victim]),
+                               **({'reopened_together':len(victims)} if len(victims)>1 else {})})
+                del ports[victim];del plans[victim];routed.remove(victim)
+                pairs[owner,victim]+=1;ripups+=1;pending.appendleft(victim)
+            board.BuildConnectivity()
+            pending.appendleft(owner)
         _prove(board,before,ports,plans,fixed,deadline,clearance_nm)
         result.update(accepted=True,ports=list(ports.values()),added_ids=[u for q in ports.values() for u in q['added_ids']],
                       retained_exact=True,ripups=ripups)

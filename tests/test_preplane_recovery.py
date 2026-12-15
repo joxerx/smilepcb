@@ -99,3 +99,104 @@ def test_lookahead_promotes_positive_ledger_with_final_board(tmp_path,monkeypatc
     result=run_lookahead(project,out,proof(1),[],time.perf_counter()+600,lambda *a:None)
     assert result['pad_group_gaps']==0 and gp.generated_ids(board)==[N]
     assert (project/'.smilepcb-field.json').read_text()=='same field'
+
+
+@pytest.mark.parametrize('outcome',['joined','split','unproven','timeout','rerouted','stalled'])
+def test_last_link_needs_joint_physical_proof_on_a_copy(tmp_path, outcome):
+    project=tmp_path/'project'
+    project.mkdir()
+    board=setup_board(project)
+    write_board(board,[U,G],zones=True)
+    original=board.read_bytes()
+    missing={'pad_group_gaps':2,'pad_groups_missing':{'data':1,'return':1}}
+    events=[]
+    def call(op, *, board_override, **kw):
+        assert board_override != board and board.read_bytes()==original
+        events.append(op)
+        if op=='complete':
+            assert kw['protected_ids']==[U] and kw['strategy']=='route'
+            write_board(board_override,[U,G,N],zones=True)
+            if outcome=='timeout':raise TimeoutError()
+            return dict(accepted=outcome!='stalled',pad_group_gaps=0,
+                        old_pad_partitions_preserved=outcome!='unproven',
+                        removed_source_ids=[G] if outcome=='rerouted' else [])
+        assert op=='verify'
+        return missing if outcome=='split' else proof(0)
+    result=route.finish_last_link(project,tmp_path,missing,call,rgb=['data'],planes=['return'],protected=[U])
+    assert result==(proof(0) if outcome=='joined' else missing)
+    assert (board.read_bytes()!=original)==(outcome=='joined')
+    assert events==(['complete','verify'] if outcome in ('joined','split') else ['complete'])
+
+
+@pytest.mark.parametrize('missing',[{}, {'return':1}, {'power':1}, {'data':2},
+                        {'data':1,'unknown':1}, {'data':1,'return':2}])
+def test_last_link_never_restarts_completed_or_unrelated_paths(tmp_path,missing):
+    proof0={'pad_group_gaps':sum(missing.values()),'pad_groups_missing':missing}
+    assert route.finish_last_link(tmp_path,tmp_path,proof0,lambda *a,**k:pytest.fail('unexpected worker'),
+                                  rgb=['data'],planes=['return'],protected=[])==proof0
+
+
+@pytest.mark.parametrize('removed,accept',[(['rail','plane'],True),(['reserved'],False),(['bus'],False)])
+def test_last_link_protects_every_signal_on_supply_retry(tmp_path,monkeypatch,removed,accept):
+    project=tmp_path/'project'
+    project.mkdir()
+    board=setup_board(project)
+    write_board(board,[U,G],zones=True)
+    original=board.read_bytes()
+    missing=proof(1)
+    cfg={'parts':[{'region':'rgb','nets':{'1':'+light','2':'SIG','3':'plane'}},
+                  {'region':'controller','nets':{'1':'+core'}}]}
+    rails=route.rgb_power_nets(cfg)
+    assert rails=={'+light'}
+    bindings={'plane':'plane','bus':'debug','rail':'+light','core':'+core','reserved':'+light'}
+    monkeypatch.setattr(route,'inventory',lambda _: {uid:{'net':net} for uid,net in bindings.items()})
+    calls=[]
+    def call(op, *, board_override, **kw):
+        assert board.read_bytes()==original
+        if op=='verify':return proof(0)
+        calls.append(kw['strategy'])
+        assert board_override.read_bytes()==original
+        write_board(board_override,[U,G,N],zones=True)
+        if kw['strategy']=='route':return {'accepted':False}
+        assert set(kw['protected_ids'])=={'bus','core','reserved'}
+        return dict(accepted=True,pad_group_gaps=0,old_pad_partitions_preserved=True,
+                    removed_source_ids=removed)
+    r=route.finish_last_link(project,tmp_path,missing,call,rgb=['SIG'],planes=['plane'],
+                             protected=['reserved'],power=rails)
+    assert calls==['route','signal_negotiate']
+    assert (r==proof(0))==accept and (board.read_bytes()!=original)==accept
+
+
+def test_rgb_retry_runs_only_for_missing_data_links():
+    calls=[]
+    def call(op,tag,**kw):
+        calls.append((op,kw))
+        return dict(connections=1)
+    assert not route.retry_rgb_links(proof(0), call, ['sig'])
+    assert not route.retry_rgb_links(proof(1), call, ['sig'])
+    assert not calls
+    assert route.retry_rgb_links({'pad_groups_missing':{'sig':1,'plane':2}},call,['sig','done'])
+    assert len(calls)==1 and calls[0][0]=='components'
+    opts=calls[0][1]
+    assert opts['include_nets']==['sig'] and opts['reserve_reverse']
+    assert opts['grid_step_nm']==250000 and opts['completion_search']
+
+
+def test_after_rgb_retry_final_plane_bridge_only_allows_new_copper(tmp_path):
+    project=tmp_path/'project'
+    project.mkdir()
+    board=setup_board(project)
+    write_board(board,[U,G],zones=True)
+    missing={'pad_group_gaps':1,'pad_groups_missing':{'return':1}}
+    events=[]
+    def call(op, *, board_override, **kw):
+        events.append(op)
+        if op=='complete':
+            assert kw['strategy']=='route' and board_override!=board
+            write_board(board_override,[U,G,N],zones=True)
+            return dict(accepted=True,pad_group_gaps=0,old_pad_partitions_preserved=True,
+                        removed_source_ids=[])
+        return proof(0)
+    assert route.finish_last_link(project,tmp_path,missing,call,rgb=['sig'],planes=['return'],
+             protected=[U],power=['rail'],after_rgb_retry=True)==proof(0)
+    assert events==['complete','verify']

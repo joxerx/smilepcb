@@ -197,12 +197,15 @@ def tracked_worker(worker,script,request,log,**kwargs):
         immutable=[board.parent/MARKER,board.parent/'.smilepcb-interfaces.json']
         field=board.parent/'.smilepcb-field.json'
         tail_transition=request['operation']=='prune_reported_tails' and original[field] is not None
+        trims={}
         if tail_transition:
-            from .reported_tail_contract import retire_prerequisites
-            expected=retire_prerequisites(json.loads(original[field]),request['findings'],
+            from .reported_tail_contract import retire_prerequisites,trimmed_bindings,reported_ids
+            prior=json.loads(original[field])
+            expected=retire_prerequisites(prior,request['findings'],
                 generated_ids=ledger['generated'],protected_ids=hard)
+            trims=trimmed_bindings(before,prior,expected,reported_ids(request['findings']))
             if not field.exists() or json.loads(_read(field))!=expected:
-                raise ValueError('Reported-tail field receipt differs from the exact permitted removal')
+                raise ValueError('Reported-tail field receipt differs from the permitted removal or trim')
         elif request['operation'] not in ('matrix_field','joint_repair'):
             immutable.append(field)
         if any((_read(path) if path.exists() or path.is_symlink() else None)!=original[path] for path in immutable):
@@ -211,7 +214,7 @@ def tracked_worker(worker,script,request,log,**kwargs):
         if request['operation']=='prune_reported_tails':
             from .reported_tail_contract import reported_ids,require_exact_tail_delta
             require_exact_tail_delta({'tracks':before,'footprints':None},
-                {'tracks':after,'footprints':None},reported_ids(request['findings']))
+                {'tracks':after,'footprints':None},reported_ids(request['findings']),trims=trims)
         if request['operation'] in READ_ONLY and after!=before:
             raise ValueError('Read-only operation changed copper')
         _write(board,_advance(ledger,before,after,str(request['operation']),hard))

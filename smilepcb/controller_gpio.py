@@ -5,7 +5,7 @@ complete ERC/DRC remain the acceptance authority.
 """
 from copy import deepcopy
 import math
-from .keyboard_layout import ROW_PINS,COL_PINS
+from .keyboard_layout import matrix_gpio_pool
 
 
 def minimum_assignment(costs):
@@ -45,7 +45,7 @@ def assign_matrix_gpio(cfg,pin_xy,targets,*,excluded_gpios=(),banks=None,preferr
     names=[name for group in groups for name in logical[group]]
     if len(set(names))!=len(names):raise ValueError('Matrix roles require distinct signal identities')
     if set(targets)!=set(names):raise ValueError('Every matrix net requires its physical destination centroid')
-    pads=cfg['mcu_gpio_pads'];safe=set(ROW_PINS)|set(COL_PINS)
+    pads=cfg['mcu_gpio_pads'];safe=matrix_gpio_pool(cfg)
     available=sorted(gpio for gpio in pin_xy if gpio in safe and gpio in pads and
                      (mcu['nets'][pads[gpio]] in names or mcu['nets'][pads[gpio]].startswith('NC_') or
                       pads[gpio] in mcu.get('no_connect',()) and mcu['nets'][pads[gpio]].startswith('unconnected-')))
@@ -82,7 +82,7 @@ def assign_matrix_gpio(cfg,pin_xy,targets,*,excluded_gpios=(),banks=None,preferr
             family_demands={'cols': column_demand} if column_demand is not None else None)
         planned = False
         if ordered and cfg.get('field_runways'):
-            from .stm32.field_runways import choose_columns, spare_row_banks
+            from .stm32.field_runways import choose_columns, spare_row_banks, split_overflow
             columns = choose_columns(cfg['field_runways'], filtered, len(logical['cols']))
             offered = spare_row_banks(filtered, columns or (), uncertain | unwitnessed)
             candidates = {g for pins in offered.values() for g in pins}
@@ -92,7 +92,12 @@ def assign_matrix_gpio(cfg,pin_xy,targets,*,excluded_gpios=(),banks=None,preferr
             rows = bank_allocation(offered, {'rows': len(logical['rows'])},
                 family_preferences={'rows':(facing,)},
                 uncertain_pins=uncertain & candidates, unwitnessed_pins=unwitnessed & candidates)
-            if columns and rows:
+            spill = split_overflow(cfg['field_runways'], filtered, len(logical['rows']),
+                                   len(logical['cols']), uncertain, unwitnessed, facing)
+            if spill:
+                allocation = spill
+                planned = True
+            elif columns and rows:
                 planned = True
                 allocation = dict(rows=rows['rows'],cols=columns)
             else:

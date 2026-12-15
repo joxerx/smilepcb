@@ -1,4 +1,4 @@
-"""A narrow removal-only transition for positively owned DRC-reported tails."""
+"""A narrow removal or exact junction trim for positively owned DRC-reported tails."""
 from copy import deepcopy
 
 
@@ -31,6 +31,38 @@ def authorize_reported_ids(findings,*,generated_ids,protected_ids,matrix_ids=())
     return selected
 
 
+def _access_trim(shape, retained):
+    """Keep the original centreline from its anchored end to the last exact T.
+
+    A width-only overlap is not an anchor. Never project to a nearby line,
+    move a junction, or use another reported segment to authorize a trim.
+    """
+    if not shape.get('start') or not shape.get('end'):
+        return None
+    a, b = tuple(shape['start']), tuple(shape['end'])
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    length2 = dx*dx + dy*dy
+    if not length2 or (dx and dy and abs(dx) != abs(dy)):
+        return None
+    hits = {}
+    for other in retained:
+        if other.get('net') != shape['net'] or other.get('layer') != shape['layer']:
+            continue
+        if other.get('class') != 'PCB_TRACK':
+            continue
+        for key in ('start', 'end'):
+            x, y = other[key]
+            u, v = x - a[0], y - a[1]
+            dot = u*dx + v*dy
+            if u*dy == v*dx and 0 <= dot <= length2:
+                hits[dot] = [x, y]
+    if len(hits) < 2 or (0 in hits) == (length2 in hits):
+        return None
+    if 0 in hits:
+        return {**shape, 'end': hits[max(hits)]}
+    return {**shape, 'start': hits[min(hits)]}
+
+
 def retire_prerequisites(contract,findings,*,generated_ids,protected_ids):
     """Derive a candidate receipt. The native guard must re-prove all terminals.
 
@@ -59,16 +91,40 @@ def retire_prerequisites(contract,findings,*,generated_ids,protected_ids):
                     or (roles[uid],shape.get('net')) not in retained):
                 raise ValueError('Reported track is not redundant generated matrix access')
     result=deepcopy(contract)
+    siblings = [shape for uid, shape in tracks.items() if uid not in selected]
     for uid in access:
+        trimmed = _access_trim(tracks[uid], siblings)
+        if trimmed is not None:
+            result['tracks'][uid] = trimmed
+            continue
         del result['tracks'][uid]
         del result['roles'][uid]
     result['prerequisite_tracks']={u:q for u,q in result['prerequisite_tracks'].items() if u not in selected}
     return result
 
 
-def require_exact_tail_delta(before,after,selected):
+def trimmed_bindings(before, contract, expected, selected):
+    # Reconstruct the one permitted serialized coordinate delta independently
+    # of the native worker. Net, layer, width and all other fields stay exact.
+    result = {}
+    for uid in set(selected) & expected['tracks'].keys():
+        prior, new = contract['tracks'][uid], expected['tracks'][uid]
+        entry = deepcopy(before[uid])
+        key = 'start' if prior['start'] != new['start'] else 'end'
+        [point] = [v for v in entry['shape'][1:] if v[0] == key]
+        if (entry['shape'][0] != 'segment' or prior['net'] != entry['net']
+                or point[1:] != [n / 1_000_000 for n in prior[key]]):
+            raise ValueError('Access trim does not match the saved field')
+        point[1:] = [n / 1_000_000 for n in new[key]]
+        result[uid] = entry
+    return result
+
+
+def require_exact_tail_delta(before,after,selected,*,trims=None):
     selected=set(selected);old=before['tracks'];new=after['tracks']
+    trims = trims or {}
     if (not selected or not selected<=old.keys() or any(old[u].get('locked',False) for u in selected)
-            or before['footprints']!=after['footprints'] or set(old)-set(new)!=selected or set(new)-set(old)
+            or before['footprints']!=after['footprints'] or set(old)-set(new)!=selected-trims.keys() or set(new)-set(old)
+            or not trims.keys()<=selected or any(new.get(u)!=q or q==old[u] for u,q in trims.items())
             or any(new.get(u)!=q for u,q in old.items() if u not in selected)):
         raise ValueError('Reported-tail transition changed unreported copper or terminals')

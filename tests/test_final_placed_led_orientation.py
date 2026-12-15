@@ -255,7 +255,9 @@ def test_coordinator_records_real_rejected_placement_and_reaches_next_pose(tmp_p
             except SystemExit as exit:assert exit.code==0
         return json.loads(output.getvalue())
     cfg,_=placed()
-    scope=dict(args=SimpleNamespace(placement_attempts=2,placement_budget_s=220,routing_candidates=1,native_staged=True,
+    from smilepcb.stm32.generate import _next_core_grid_phase
+    scope=dict(resume={},grid_phase={False:0,True:0},_next_core_grid_phase=_next_core_grid_phase,
+               args=SimpleNamespace(placement_attempts=2,placement_budget_s=220,routing_candidates=1,native_staged=True,
                  preserve_core_routing=False,optimize_matrix_gpio=True,joint_controller=False,joint_board=False,
                  process_profile='fr4-2l-1oz-0p5-0p2',routing_quality='turns'),
                out=tmp_path,inputs=inputs,core_file=tmp_path/'core',fixture='fixture',normalized='normalized',

@@ -18,7 +18,7 @@ def _field_cutoff(start, deadline, recovery_deadline):
     return min(start + 65, stop - max(12, (stop - start) * .35))
 
 
-def _prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,collectors=False,recovery_deadline=None,generated_heads=None,exit_bounds_nm=None,corridor_plan=None,participant_ownership=None):
+def _prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,collectors=False,recovery_deadline=None,generated_heads=None,exit_bounds_nm=None,corridor_plan=None,participant_ownership=None,return_ownership=None):
     start=time.monotonic()
     if deadline-start<2:return {'complete':False,'controller_connected':False,'reason':'matrix budget exhausted'}
     before=snapshot(board);old_partitions=pad_partitions(board,min(deadline,start+8))
@@ -36,8 +36,26 @@ def _prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,colle
             pads=[d for d in mcu.Pads() if d.GetNumber()==number]
             if not pads or any(d.GetNetname()!=name for d in pads):raise ValueError('MCU matrix pin binding differs from the model')
             controller_ids.extend(d.m_Uuid.AsString() for d in pads)
-    report=build_field(board,cfg,row_layer=row_layer,column_layer=column_layer,
-        deadline=_field_cutoff(start,deadline,recovery_deadline if generated_heads is not None else None))
+    from smilepcb.keyboard_layout import dense_matrix
+    from .interface_launches import current_launches, reserve_launches
+    from contextlib import nullcontext
+    # Reserve room for a turn or a layer transition while building the field.
+    # This is not a longer electrical lead. Never publish speculative guards.
+    guarded = (participant_ownership is not None and return_ownership is not None and not collectors and bool(ports)
+               and generated_heads is None and corridor_plan is None
+               and cfg['layout'].get('rgb') and dense_matrix(cfg))
+    field_scope = nullcontext()
+    if guarded:
+        from .interface_launches import interface_identity, current_launch_inventory
+        parent = current_launch_inventory()
+        actual = {interface_identity(q):q for q in (*current_launches(), *ports)}
+        guards = [dict(q, _guard_field_exit=True) if q['net'] in nets else q for q in actual.values()]
+        field_scope = reserve_launches(guards, resolved=parent.resolved if parent is not None else ())
+    with field_scope:
+        report=build_field(board,cfg,row_layer=row_layer,column_layer=column_layer,
+            deadline=_field_cutoff(start,deadline,recovery_deadline if generated_heads is not None else None))
+    if guarded:
+        report['field_guard_nm'] = 2000000
     if not report['complete']:return dict(report,controller_connected=False)
     from copy import deepcopy
     from .interface_launches import interface_identity,current_launches,current_launch_inventory,publish_launches
@@ -116,6 +134,26 @@ def _prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,colle
         fine_first=bool(participant_ownership is not None and cfg['layout'].get('rgb')
                         and cfg['layout'].get('matrix_style')=='ordered'
                         and deadline-time.monotonic()>120)
+        def try_batch(missing, seconds):
+            from .feeder_batch import attempt_batch, eligible_batch
+            now = time.monotonic()
+            if 'simultaneous_feeders' in report or not eligible_batch(missing, deadline - 12 - now):
+                return False
+            tree = transient_access_ids(before, return_ownership, nets)
+            if not tree <= participant_ids or (tree | feeder_ids) & protected:
+                raise ValueError('Provisional feeder batch overlaps protected copper')
+            batch = attempt_batch(board, cfg, nets, live_ports, feeder_ids, tree,
+                                  deadline=min(deadline - 12, now + seconds))
+            report['simultaneous_feeders'] = batch
+            return batch['accepted']
+
+        # The batch has its own admission floor. It must not depend on having
+        # enough time for two separate individual feeder passes as well.
+        if guarded and grids:
+            state = matrix_pad_state(board, nets, deadline)
+            if try_batch(state['missing'], 90):
+                state = matrix_pad_state(board, nets, deadline)
+                grids = ()
         for resolution,step in enumerate(grids):
             for kind in ('rows','columns'):
                 if deadline-time.monotonic()<12:break
@@ -141,10 +179,21 @@ def _prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,colle
                 # Backtracking needs the same finite stage window as forward
                 # search. Two fine-grid retries previously spent it all before
                 # recovery could even start. Keep fine routing as the fallback.
+                if (fine_first and return_ownership is not None and not collectors
+                        and try_batch(state['missing'], 125)):
+                    state = matrix_pad_state(board, nets, deadline)
+                    break
                 repair_protected=protected
                 if participant_ownership is not None:
                     repair_protected|=set(snapshot(board)['tracks'])-feeder_ids-participant_ids
+                # After both a joint failure and a multi-net individual failure,
+                # try a single group transaction, then return to pose selection.
+                # A lone remaining connection keeps the full blocker ladder.
+                limited = guarded and 'simultaneous_feeders' in report and len(state['missing']) > 1
+                if limited:
+                    report['repair_scope'] = 'group_only_after_failed_batch'
                 repair_history=repair_feeders(board,nets,repair_protected,deadline=deadline-12,
+                    **({'group_only':True} if limited else {}),
                     ports=live_ports,source_ports=source_ports,**({'participant_ownership':participant_ownership} if participant_ownership is not None else {}))
                 if repair_history:state=matrix_pad_state(board,nets,deadline)
                 if not state['missing']:break
@@ -253,7 +302,7 @@ def _prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,colle
     return report
 
 
-def prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,collectors=False,recovery_deadline=None,generated_heads=None,exit_bounds_nm=None,corridor_plan=None,participant_ownership=None,on_incomplete=None):
+def prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,collectors=False,recovery_deadline=None,generated_heads=None,exit_bounds_nm=None,corridor_plan=None,participant_ownership=None,on_incomplete=None,return_ownership=None):
     """Keep generated-head replacement atomic through polish and receipt handoff."""
     from copy import deepcopy
     from .interface_launches import current_launch_inventory
@@ -268,7 +317,7 @@ def prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,collec
     try:
         result=_prepare_matrix(board,cfg,row_layer=row_layer,column_layer=column_layer,deadline=deadline,
             ports=ports,collectors=collectors,recovery_deadline=recovery_deadline,
-            generated_heads=generated_heads,exit_bounds_nm=exit_bounds_nm,corridor_plan=corridor_plan,**({'participant_ownership':participant_ownership} if participant_ownership is not None else {}))
+            generated_heads=generated_heads,exit_bounds_nm=exit_bounds_nm,corridor_plan=corridor_plan,**({'return_ownership':return_ownership} if return_ownership is not None else {}),**({'participant_ownership':participant_ownership} if participant_ownership is not None else {}))
         accepted=result.get('complete') is True and result.get('controller_connected') is True
         if not accepted and on_incomplete is not None:on_incomplete(result)
         return result

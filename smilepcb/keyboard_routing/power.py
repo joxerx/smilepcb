@@ -253,7 +253,7 @@ def _seed_plane_access(board,pads,*,context,deadline,track_width_nm,max_distance
     return report
 
 
-def connect_controller_return_tree(board,cfg,*,deadline=None,budget_s=75):
+def connect_controller_return_tree(board,cfg,*,deadline=None,budget_s=75,retain_groups=()):
     """Join every actual controller return pad, without requiring plane fills.
 
     Both routing passes and the independent final grouping/solder-land checks
@@ -271,6 +271,13 @@ def connect_controller_return_tree(board,cfg,*,deadline=None,budget_s=75):
     planes=set(cfg['plane_nets'])
     pads=[d for fp in board.GetFootprints() if fp.GetReference() in refs for d in fp.Pads()
           if d.GetNumber() and d.GetNetname() in planes]
+    if retain_groups:
+        # A previous return tree can incidentally join a key module. Keep that
+        # physical obligation when rebuilding, including the module pad aliases.
+        core={d.m_Uuid.AsString() for d in pads}
+        extra={uid for group in retain_groups if core.intersection(group) for uid in group}-core
+        pads.extend(d for fp in board.GetFootprints() for d in fp.Pads()
+                    if d.GetNetname() in planes and d.m_Uuid.AsString() in extra)
     required=[d.m_Uuid.AsString() for d in pads];nets={d.GetNetname() for d in pads}
     report={'accepted':False,'connections':0,'missing':{},'missing_checked':False,'history':[],
             'required':len(pads),'required_pad_ids':required,'added_ids':[]}
@@ -298,6 +305,16 @@ def connect_controller_return_tree(board,cfg,*,deadline=None,budget_s=75):
         report['missing']={net:len(rows)-1 for net,rows in groups.items() if len(rows)>1}
         report['missing_checked']=True
         if report['missing']:
+            if retain_groups and sum(report['missing'].values())==1:
+                # The copper will roll back. Only numbered pad identities survive.
+                net=next(iter(report['missing']))
+                split={root:[] for root in groups[net]}
+                for pad in pads:
+                    if pad.GetNetname()==net:
+                        uid=pad.m_Uuid.AsString()
+                        split[graph['find'](ids[uid])].append(uid)
+                island,core=sorted(split.values(),key=len)
+                report['return_split']={'net':net,'island':sorted(island),'core':sorted(core)}
             report['reason']='Controller return pads remain physically disconnected'
             return report
         require_via_land_clearance(board,deadline=stop)

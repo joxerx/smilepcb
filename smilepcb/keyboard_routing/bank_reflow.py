@@ -10,10 +10,11 @@ import time
 from smilepcb.native_worker import p, snapshot
 from .bank_geometry import clean_port_path
 from .bank_reflow_geometry import (branch_order, corners, covers, envelope, extend, fan,
-                                   spread, sweeps, vertical_bridges)
+                                   exit_orders, spread, sweeps, vertical_bridges)
 from .finalized_restoration import _refill, _retained_exact
 from .generation import generation_profile
 from .grid_search import valid_plan
+from .grid_search import search as grid_search
 from .local_router import LocalRouter, xy, vec
 
 
@@ -413,31 +414,76 @@ def reconnect(router, side, bank, paths, sign, step):
             raise ValueError("Splay conflict")
         router.add_path(path, side, lead.net)
 
+    splay_added = len(router.added)
     order = branch_order([r[-1] for r in releases], [q.end for q in bank], side)
-    for i in order:
-        if router.expired():
-            raise TimeoutError("Branch deadline")
+
+    def connect(i, current, allow_grid=False):
         lead = bank[i]
         layer, z = lead.end
+        # Reconnect at the actual end. Moving the takeoff onto the
+        # interior of an existing segment would leave a dangling stub.
         start = releases[i][-1]
         if layer == side:
-            approach = [paths[i][-2]] + releases[i][:-1]
+            approach = [paths[i][-2]] + releases[i]
             direct = next((path for path in sweeps(start, z, step)
-                           if clean_port_path(approach + path)
-                           and not contacts(router, path, side, lead.net)), None)
+                           if clean_port_path(approach + path[1:])
+                           and not contacts(current, path, side, lead.net)), None)
             if direct:
-                router.add_path(direct, side, lead.net)
-                continue
-        for legs, vias in _crossings(router, side, lead, start, sign, step):
-            if not valid_plan(router, legs, vias, lead.net):
+                current.add_path(direct, side, lead.net)
+                return
+        for legs, vias in _crossings(current, side, lead, start, sign, step):
+            if not valid_plan(current, legs, vias, lead.net):
                 continue
             for f, points in legs:
-                router.add_path(points, f, lead.net)
+                current.add_path(points, f, lead.net)
             for v in vias:
-                router.add_via(v, lead.net)
+                current.add_via(v, lead.net)
+            return
+        if allow_grid:
+            # Search only a branch for which all simple shapes failed.
+            # The router retains the shared deadline and live obstacles.
+            budget = getattr(current, "search_budget_s", None)
+            current.search_budget_s = min(2.0, budget) if budget else 2.0
+            if grid_search(current, start, z, [side], [layer], lead.net):
+                return
+        raise ValueError("No simple exit for " + lead.net)
+
+    try:
+        for i in order:
+            if router.expired():
+                raise TimeoutError("Branch deadline")
+            connect(i, router)
+    except ValueError as first_error:
+        # The long shared bundle and its splay are already committed. Roll
+        # back only branch copper, rebuild the index, then retry the group.
+        branch_ids = set(router.added[splay_added:])
+        board = router.board
+        for item in list(board.GetTracks()):
+            if uid(item) in branch_ids:
+                board.Delete(item)
+        clean_router = world(board, router.track_width, router.deadline)
+        succeeded = False
+        for candidate_order in exit_orders(order):
+            if clean_router.expired():
+                raise TimeoutError("Grouped branch deadline")
+            trial = clean_router
+            try:
+                for i in candidate_order:
+                    if trial.expired():
+                        raise TimeoutError("Grouped branch deadline")
+                    connect(i, trial, allow_grid=True)
+            except ValueError:
+                added = set(trial.added)
+                for item in list(board.GetTracks()):
+                    if uid(item) in added:
+                        board.Delete(item)
+                clean_router = world(board, router.track_width, router.deadline)
+                continue
+            order = candidate_order
+            succeeded = True
             break
-        else:
-            raise ValueError("No simple exit for " + lead.net)
+        if not succeeded:
+            raise first_error
     return [bank[i].net for i in order]
 
 

@@ -268,3 +268,11 @@ def test_spatial_overlap_uses_the_whole_escape_box_including_margin():
     b=expanded_pose_box([-5,-2,5,2],base,other,margin_nm=1)
     assert boxes_overlap(a,b)
     assert not boxes_overlap(a,expanded_pose_box([-5,-2,5,2],base,{'origin_nm':[30,0],'rotation_deg':0},margin_nm=1))
+
+
+def test_retry_lane_count_survives_search_for_both_shortlist_and_angle_leaders():
+    def oracle(p, *, deadline):
+        return dict(balanced_oracle((10,10,10,10)), paired_lanes=4)
+    result = search(oracle)
+    assert all(p['diagnostics']['paired_lanes'] == 4 for p in result['poses'])
+    assert all(p['paired_lanes'] == 4 for p in result['samples'] if p['legal'])

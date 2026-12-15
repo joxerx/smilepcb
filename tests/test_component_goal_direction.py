@@ -46,3 +46,23 @@ def test_goal_preference_survives_current_component_refresh_dispatch(monkeypatch
     s=scene(monkeypatch);assert s.run(refresh_components=True,prefer_small_goal=True)==2
     tree=[c for c in s.calls if c['net']=='tree']
     assert ((20,10),0) in tree[1]['starts'] and len(tree[1]['targets'])==1
+
+
+def test_retry_reserves_time_for_reverse_within_one_connection(monkeypatch):
+    def result(row, index):
+        if index == 1:
+            return False, 'search_budget', row['deadline'] - row['started']
+        return True, 'connected', .05
+    s = scenario(monkeypatch, result, source_count=3, field_count=3, live=False)
+    s.router.reserve_reverse = True
+    assert s.run() == 1
+    assert len(s.calls) == 2 and s.calls[0]['from_source'] != s.calls[1]['from_source']
+    assert 0 < s.calls[0]['deadline'] < s.calls[1]['deadline'] == 6
+    assert s.router.deadline == 100
+
+
+def test_retry_does_not_shorten_a_live_exit(monkeypatch):
+    s = scenario(monkeypatch, failed, source_count=3, field_count=3, live=True)
+    s.router.reserve_reverse = True
+    s.run()
+    assert s.calls[0]['from_source'] and s.calls[0]['deadline'] == 6

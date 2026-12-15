@@ -49,7 +49,7 @@ def test_placement_request_carries_declared_policy():
     call=next(n for n in ast.walk(tree) if isinstance(n,ast.Call) and getattr(n.func,'id',None)=='worker' and any(isinstance(a,ast.Dict) and any(isinstance(k,ast.Constant) and k.value=='prepare_ordered_controller' for k in a.keys if k is not None) for a in n.args))
     request=next(a for a in call.args if isinstance(a,ast.Dict))
     args=SimpleNamespace(native_staged=True,placement_budget_s=220,joint_controller=False,joint_board=False,routing_candidates=1,optimize_matrix_gpio=True,process_profile='process',routing_quality='turns',coherent_via_banks=False,unified_controller_plan=True,usb_max_length_nm=None)
-    value=eval(compile(ast.Expression(request),str(source),'eval'),dict(args=args,project=Path('p'),core_file=Path('c'),mirror=False,rejected={False:[]},base_angle=None,index=0,prepared_core=None,STAGED_GENERATION_PROFILE='profile'))
+    value=eval(compile(ast.Expression(request),str(source),'eval'),dict(args=args,project=Path('p'),core_file=Path('c'),mirror=False,rejected={False:[]},resume={},grid_phase={False:0},base_angle=None,index=0,prepared_core=None,STAGED_GENERATION_PROFILE='profile'))
     assert 'usb_max_length_nm' in value and value['usb_max_length_nm'] is None
 
 @pytest.mark.parametrize('stage',['route','complete'])

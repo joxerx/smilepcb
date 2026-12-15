@@ -88,6 +88,17 @@ def branch_order(starts, targets, face):
     return sorted(range(len(starts)), key=priority)
 
 
+def exit_orders(order):
+    """Bounded alternatives for a blocked group of neighboring exits."""
+    seen = set()
+    for candidate in (list(order), list(reversed(order)), sorted(order),
+                      sorted(order, reverse=True)):
+        key = tuple(candidate)
+        if key not in seen:
+            seen.add(key)
+            yield candidate
+
+
 def covers(a, b, point):
     return ((b[0]-a[0]) * (point[1]-a[1]) == (b[1]-a[1]) * (point[0]-a[0])
             and all(min(lo, hi) <= x <= max(lo, hi) for lo, hi, x in zip(a, b, point)))

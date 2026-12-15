@@ -2,6 +2,40 @@
 
 Changes are recorded here and on the GitHub Releases page.
 
+## 1.1.0 — 2026-12-15
+
+- Resume interrupted placement scans at the first unverified pose. Try
+  half-step offsets on exhausted grids and consider how many actual
+  columns each side of the controller can serve after a failed placement.
+- Try other GPIO banks when a matrix outgrows its two lateral banks. Rebuild
+  blocked feeder groups with their return paths, then check connectivity
+  before committing the replacement.
+- Give USB tuning its own time within the placement budget. Report incomplete
+  checks explicitly when the verification deadline is reached.
+- Reserve a reverse search for stranded LED connections and recheck ground
+  after the fill. Keep the existing matrix and signal connections intact.
+
+### Software checks
+
+| Ordered RGB input | CLI wall time | Peak RSS | Vias | Grouped length |
+| --- | ---: | ---: | ---: | ---: |
+| ansi61-rgb | 11:37 | 1082 MiB | 385 | 54.3% |
+| compact68-rgb | 10:39 | 1227 MiB | 427 | 53.5% |
+
+Grouped length counts regular parallel runs near the controller across both
+layers and all four sides. Both saved boards passed KiCad ERC, DRC,
+schematic parity and connectivity checks under the documented project
+rules. Both firmware builds completed.
+See the [build report](docs/qualification/1.1.0.json) for exact options.
+
+### Limits
+
+Placement and routing use time budgets. The final placement and the length
+of parallel runs can vary with CPU load. Dense 40% hot-swap RGB layouts
+remain outside this qualification. The test profile disables the USB length
+cap and preserves the single-layer and pair-skew checks. Physical operation,
+signal integrity and production readiness require separate validation.
+
 ## 1.0.0 — 2026-12-14
 
 - Add ordered matrices to the CLI and local MCP tool. Standard geometry

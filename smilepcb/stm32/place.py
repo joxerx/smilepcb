@@ -296,7 +296,7 @@ elif request.get('component_corridors',False):
  from smilepcb.stm32.core_pose_native import balance_packed_core,_available_halo_radius
  baseline={'origin_nm':[width//2,height//2],'rotation_deg':0}
  move(core,baseline['origin_nm'])
- pose,search=balance_packed_core(board,cfg,core,baseline,deadline=min(stop-40,time.monotonic()+65),legal=clear,excluded=request.get('excluded_core_poses',()),allowed_rotations=(rotation,) if rotation is not None else (0,90,180,270))
+ pose,search=balance_packed_core(board,cfg,core,baseline,deadline=min(stop-40,time.monotonic()+65),legal=clear,excluded=request.get('excluded_core_poses',()),allowed_rotations=(rotation,) if rotation is not None else (0,90,180,270),grid_phase=request.get('core_grid_phase',0),grid_resume=request.get('core_grid_resume'))
  if pose is not None:
   request['_core_bank_halo']=True
   request['_core_envelope_radius_nm']=_available_halo_radius({'diagnostics':search['selected_metrics']})
@@ -327,7 +327,7 @@ if pose:
   points=[(d.GetPosition().x-centre.x,d.GetPosition().y-centre.y)
           for d in chip.Pads() if d.GetNumber() in safe]
   margin=max(rules.m_MinClearance,creation.foreign_copper_clearance_nm)+(rules.m_TrackMinWidth+1)//2
-  guides=module_guides(points,cfg['layout']['cols'],margin,min(width,height)//3)
+  guides=module_guides(points,cfg['layout']['cols'],margin,min(width,height)//3,allow_spill=True)
   result['module_guides']=guides
   for left,top,right,bottom in guides:
    reserve=p.SHAPE_POLY_SET();reserve.NewOutline()

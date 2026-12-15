@@ -181,7 +181,7 @@ def _balanced_metrics(value):
 
 
 def balanced_pose_search(bounds_nm, baseline, *, coarse_step_nm, min_step_nm, oracle,
-                         deadline, max_evaluations, limit=6):
+                         deadline, max_evaluations, limit=6, grid_phase=0, grid_resume=None):
     """Bounded whole-board XY/cardinal sampling, then diverse-basin refinement.
 
     The oracle measures the entire rigid core. Coverage refers ONLY to the
@@ -201,6 +201,8 @@ def balanced_pose_search(bounds_nm, baseline, *, coarse_step_nm, min_step_nm, or
         _positive(value)
     if coarse_step_nm < min_step_nm or type(limit) is not int or not 1 <= limit <= 6:
         raise ValueError('Coarse >= minimum resolution and shortlist cap 1..6 required')
+    if type(grid_phase) is not int or grid_phase not in (0,1,2,3):
+        raise ValueError('Grid phase must be 0 (original), 1 (half-step X), 2 (half-step Y), or 3 (both)')
     if type(deadline) not in (int, float) or not math.isfinite(deadline):
         raise ValueError('Finite original search deadline required')
     base = _pose(baseline)
@@ -211,6 +213,14 @@ def balanced_pose_search(bounds_nm, baseline, *, coarse_step_nm, min_step_nm, or
     coarse_stop = None
     coarse_deadline=started+max(0,deadline-started)*(.5 if coarse_step_nm>min_step_nm else 1.)
     duplicate_hits = 0
+
+    def axis_samples(low,high,step,offset):
+        if not offset:
+            values=list(range(low,high+1,step))
+            if values[-1]!=high:values.append(high)
+            return values
+        shifted=list(range(low+step//2,high+1,step))
+        return sorted(set([low,high,*shifted]))
 
     def query(p, phase, step):
         nonlocal calls, stop, coarse_stop, duplicate_hits
@@ -237,7 +247,7 @@ def balanced_pose_search(bounds_nm, baseline, *, coarse_step_nm, min_step_nm, or
                 json.dumps(value, allow_nan=False)
                 if not isinstance(value, dict) or type(value.get('legal')) is not bool:
                     raise ValueError('Oracle legal must be a literal boolean')
-                for key in ('side_space_nm', 'bank_headroom_nm', 'adverse_departures', 'matrix_bank_fit'):
+                for key in ('side_space_nm', 'bank_headroom_nm', 'adverse_departures', 'matrix_bank_fit', 'paired_lanes'):
                     if key in value:
                         row[key] = deepcopy(value[key])
                 row.update(legal=value['legal'], status='legal' if value['legal'] else 'illegal')
@@ -288,14 +298,13 @@ def balanced_pose_search(bounds_nm, baseline, *, coarse_step_nm, min_step_nm, or
         return answer
 
     baseline_sample = query(base, 'baseline', coarse_step_nm)
-    nx = (x1-x0+coarse_step_nm-1)//coarse_step_nm+1
-    ny = (y1-y0+coarse_step_nm-1)//coarse_step_nm+1
+    xs=axis_samples(x0,x1,coarse_step_nm,grid_phase in (1,3))
+    ys=axis_samples(y0,y1,coarse_step_nm,grid_phase in (2,3))
+    nx,ny=len(xs),len(ys)
     planned = nx*ny*4
     available = max(0, max_evaluations-calls)
     bx, by = origin
-    baseline_on_lattice = (baseline_sample is not None and x0 <= bx <= x1 and y0 <= by <= y1 and
-                           ((bx-x0) % coarse_step_nm == 0 or bx == x1) and
-                           ((by-y0) % coarse_step_nm == 0 or by == y1))
+    baseline_on_lattice = (baseline_sample is not None and bx in xs and by in ys)
     available_positions = available+int(baseline_on_lattice)
     coarse_budget = available_positions if planned <= available_positions else max(0, available//2)
     site_count = min(nx*ny, max(1, coarse_budget//4)) if coarse_budget else 0
@@ -305,8 +314,7 @@ def balanced_pose_search(bounds_nm, baseline, *, coarse_step_nm, min_step_nm, or
     # Farthest-first in actual XY space makes every interrupted prefix
     # spatially diverse. Flattened-index bisection can alias board columns.
     def spatial_sites(values):
-        remaining={index:((min(x1,x0+(index%nx)*coarse_step_nm),
-                           min(y1,y0+(index//nx)*coarse_step_nm)),float('inf')) for index in values}
+        remaining={index:((xs[index%nx],ys[index//nx]),float('inf')) for index in values}
         selected=min(remaining) if remaining else None
         while remaining:
             point,_=remaining.pop(selected)
@@ -316,22 +324,38 @@ def balanced_pose_search(bounds_nm, baseline, *, coarse_step_nm, min_step_nm, or
                 remaining[key]=(q,min(nearest,d))
             if remaining:selected=max(remaining,key=lambda key:(remaining[key][1],-remaining[key][0][0],-remaining[key][0][1]))
     indices=spatial_sites(indices)
+    # A worker may have exhausted its time allowance midway through a
+    # search. Only reuse the contiguous, definitely illegal prefix of this
+    # exact lattice. Never skip errors, expired measurements or legal sites.
+    lattice = [x0, y0, x1, y1, coarse_step_nm, grid_phase, site_count,
+               *base['origin_nm'], base['rotation_deg']]
+    prior = 0
+    if isinstance(grid_resume, dict) and grid_resume.get('lattice') == lattice:
+        prefix = grid_resume.get('illegal_prefix')
+        if type(prefix) is int and 0 < prefix < 4*site_count:
+            prior = prefix
+    prefix = prior
     coarse_done, coarse_measured = 0, 0
     coarse_legal = {}
-    for index in indices:
-        x, y = min(x1, x0+(index % nx)*coarse_step_nm), min(y1, y0+(index//nx)*coarse_step_nm)
+    for site, index in enumerate(indices):
+        x, y = xs[index % nx], ys[index // nx]
         for angle in (0, 90, 180, 270):
+            position = 4*site + angle//90
+            if position < prior:
+                continue
             row = query(_pose(dict(origin_nm=[x, y], rotation_deg=angle)), 'coarse', coarse_step_nm)
             if row is None:
                 break
+            if position == prefix and row['status'] == 'illegal':
+                prefix += 1
             coarse_done += 1
             coarse_measured += int(row['status'] in ('legal', 'illegal'))
             if row['legal']:
                 coarse_legal.setdefault((index % nx, index//nx), []).append(row)
         if stop is not None or coarse_stop is not None:
             break
-    if coarse_stop is None:coarse_stop='sampling_complete' if coarse_measured==planned else 'evaluation_allocation'
-    coverage = coarse_measured == planned
+    coverage = prior + coarse_measured == planned
+    if coarse_stop is None:coarse_stop='sampling_complete' if coverage else 'evaluation_allocation'
     # Four-neighbour XY connectivity, unioning all legal orientations per site.
     unseen = set(coarse_legal)
     component_count = 0
@@ -399,6 +423,8 @@ def balanced_pose_search(bounds_nm, baseline, *, coarse_step_nm, min_step_nm, or
     return dict(poses=selected, samples=samples, stats=dict(bounds_nm=[x0,y0,x1,y1],
         requested_coarse_step_nm=coarse_step_nm, min_step_nm=min_step_nm, max_evaluations=max_evaluations,
         evaluations=calls, coarse_stop_reason=coarse_stop, coarse_deadline_s=coarse_deadline, coarse_planned=planned, coarse_evaluated=coarse_done, coarse_measured=coarse_measured, coverage_complete=coverage,
+        grid_phase=grid_phase, coarse_reused=prior,
+        retry_prefix=dict(lattice=lattice,illegal_prefix=prefix),
         coverage_scope='configured coarse lattice only; not continuous domain',
         truncated=not coverage or not reached, stop_reason=stop, min_step_reached=reached,
         refinement_steps_nm=refinement_steps, duplicate_cache_hits=duplicate_hits,

@@ -63,6 +63,91 @@ def recover_preplane_signals(project, output, independent, call, *, plane_nets, 
     return current
 
 
+def rgb_power_nets(cfg):
+    """Only positive rails actually serving the RGB parts may be displaced."""
+    return {net for part in cfg.get('parts', ()) if part.get('region') == 'rgb'
+            for net in part['nets'].values() if net.startswith('+')}
+
+
+def retry_rgb_links(independent, call, rgb):
+    """Retry only still-open data links between the usual coarse and fine grids."""
+    pending = sorted(set(independent['pad_groups_missing']).intersection(rgb))
+    if not pending:
+        return False
+    result = call('components', 'rgb-intermediate', include_nets=pending,
+                  grid_step_nm=250000, track_width_nm=150000, connection_budget_s=3,
+                  completion_search=True, reserve_reverse=True)
+    return result['connections'] > 0
+
+
+def finish_last_link(project, output, independent, call, *, rgb, planes, protected, power=(),
+                     after_rgb_retry=False):
+    """Try an additive bridge, then allow only RGB supply and return edits.
+
+    A retry may close the final data link but leave a single isolated
+    return after refill. Only additive repair is allowed for that return.
+    No unfilled projects or partially improved candidates are promoted.
+    """
+    missing = independent['pad_groups_missing']
+    signals = set(missing) - set(planes)
+    last_return = after_rgb_retry and not signals and len(missing) == 1
+    if ((len(signals) != 1 and not last_return) or not signals.issubset(rgb)
+            or any(value != 1 for value in missing.values())
+            or sum(missing.values()) != independent['pad_group_gaps']
+            or len(missing) > 2):
+        return independent
+    project, output = Path(project), Path(output)
+    if not has_zones(project/'keyboard.kicad_pcb'):
+        return independent
+    from smilepcb.keyboard_build import routing_transaction
+
+    def bridge(candidate):
+        board = candidate/'keyboard.kicad_pcb'
+        locked = set(protected)
+        allowed = set()
+        if strategy == 'signal_negotiate':
+            copper = inventory(board)
+            rails = set(planes) | set(power)
+            allowed = {uid for uid, item in copper.items() if item['net'] in rails} - locked
+            locked.update(copper.keys() - allowed)
+        result = call('complete', tag=tag, board_override=board,
+                      strategy=strategy, protected_ids=sorted(locked), budget_s=82)
+        removed = result.get('removed_source_ids')
+        if (result.get('accepted') is not True or result.get('pad_group_gaps') != 0
+                or result.get('old_pad_partitions_preserved') is not True
+                or not isinstance(removed, list) or not set(removed) <= allowed):
+            return independent
+        proof = call('verify', tag=tag+'-saved', board_override=board)
+        if proof['pad_group_gaps'] or proof['pad_groups_missing']:
+            return independent
+        return proof
+
+    trials = [('last-link', 'route')]
+    if power and not last_return:
+        trials.append(('last-link-power', 'signal_negotiate'))
+    for tag, strategy in trials:
+        try:
+            trial = routing_transaction(project, output/(tag+'-trial'), bridge, independent)
+        except (TimeoutError, subprocess.TimeoutExpired):
+            # Each proposal gets a clean copy. Global recovery stays available.
+            continue
+        if trial['accepted']:
+            return trial['independent']
+    return independent
+
+
+class UnfinishedBoardCheck(Exception):
+    """An interrupted verification does not establish a routing failure."""
+
+
+def ordered_checks(project, destination, run_checks):
+    try:
+        # Match the saved-board verification allowance in complete.py.
+        return run_checks(project, destination, "keyboard", timeout_s=240)
+    except (subprocess.TimeoutExpired, TimeoutError) as error:
+        raise UnfinishedBoardCheck("Native board verification timed out") from error
+
+
 def main():
     quality=quality_from_args(sys.argv[5:])
     tools = load_tools(sys.argv[1])
@@ -164,12 +249,17 @@ def main():
             call("verify", phase + "-connectivity")
         preplane=call("verify", "preplane-connectivity")
         protected=[uid for uid,binding in inventory(board).items() if binding["net"] in ("USB_DP","USB_DM")]
-        recover_preplane_signals(project,out/"preplane-recovery",preplane,call,
+        recovered = recover_preplane_signals(project,out/"preplane-recovery",preplane,call,
             plane_nets=cfg["plane_nets"],protected_ids=protected,deadline=time.perf_counter()+200)
+        rgb = dict(phases).get('rgb', ())
+        retried = retry_rgb_links(recovered, call, rgb)
         call("planes", "planes")
         call("stitch", "stitch")
         independent = call("verify", "independent-native")
-        checks = rule_checks(project, out / "ordered-native-checks", "keyboard", timeout_s=120)
+        independent = finish_last_link(project, out, independent, call,
+            rgb=rgb, planes=cfg['plane_nets'], protected=protected, after_rgb_retry=retried,
+            power=rgb_power_nets(cfg))
+        checks = ordered_checks(project, out / "ordered-native-checks", rule_checks)
         if (checks["erc"]["severity"] or checks["drc"]["severity"].get("error")
                 or checks["drc"]["schematic_parity"]):
             raise ValueError("Native ordered attempt has physical or parity violations")

@@ -79,3 +79,21 @@ def test_next_target_does_not_spend_proof_reserve_on_a_graph_refresh(monkeypatch
     s,run=setup(monkeypatch,handler,deadline=96.)
     run(target_order=['first','second'])
     assert len(s.calls)==1 and s.reads==[0.]
+
+
+def test_group_only_returns_exact_epoch_without_scheduling_individual_retries(monkeypatch):
+    from smilepcb.keyboard_routing import interface_launches
+    monkeypatch.setattr(interface_launches, "current_launches", lambda: ())
+    events = []
+    rejected = [{"accepted": False, "retained_pending": {"one": 1, "two": 1}}]
+
+    def group(board, nets, protected, **kwargs):
+        events.append(nets)
+        return rejected
+
+    monkeypatch.setattr(repair, "_repair_feeders", group)
+    outcome = repair.repair_feeders(None, {"one", "two"}, set(),
+                                    participant_ownership=object(), group_only=True,
+                                    deadline=repair.time.monotonic() + 500)
+    assert outcome is rejected
+    assert events == [{"one", "two"}]
