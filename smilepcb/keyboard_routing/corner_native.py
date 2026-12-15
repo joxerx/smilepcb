@@ -83,7 +83,7 @@ def _clear(board, router, items, path, chain, skip, *, caps=(), same_net=None):
                                         retained_ends=tuple(retained_ends(chain['path'], path))))
 
 
-def _align(board, field, owned, protected, removed, roles, deadline, deferred):
+def _align(board, field, owned, protected, removed, roles, deadline, deferred, *, aligned, pairs=False):
     """Recheck the whole group with only its own old lanes lifted."""
     from .shared_turns import groups, proposals
     current = dict(field, roles={**field['roles'], **roles})
@@ -91,8 +91,11 @@ def _align(board, field, owned, protected, removed, roles, deadline, deferred):
     chains = [dict(chain, role=role) for role, chain, _ in work]
     changed = []
     taken = set()
-    for group in groups(chains):
-        if any(s.index in taken for s in group):
+    for group in sorted(groups(chains, pairs=pairs), key=len, reverse=True):
+        keys = {s.bend_key(chains) for s in group}
+        if aligned & keys or any(s.index in taken for s in group):
+            continue
+        if not any(proposals(group, chains, 0)):
             continue
         bundle = [chains[s.index] for s in group]
         old_ids = {uid for chain in bundle for uid in chain['ids']}
@@ -116,6 +119,7 @@ def _align(board, field, owned, protected, removed, roles, deadline, deferred):
             for chain, path in zip(bundle, paths):
                 for t in _install(board, path, chain):
                     roles[t.m_Uuid.AsString()] = chain['role']
+            aligned.update(keys)
             taken.update(s.index for s in group)
             changed.append(dict(nets=nets, layer=board.GetLayerName(bundle[0]['layer']),
                                 pitch_nm=group[1].y-group[0].y, after=paths,
@@ -124,9 +128,60 @@ def _align(board, field, owned, protected, removed, roles, deadline, deferred):
     return changed
 
 
+def _prune(board, original, field, owned, protected, removed, roles):
+    from .contact_pruning import prune_contacts
+    items = {t.m_Uuid.AsString(): t for t in board.GetTracks()}
+    traces, anchors = {}, defaultdict(list)
+    movable = set()
+    for fp in board.GetFootprints():
+        for pad in fp.Pads():
+            box = pad.GetBoundingBox()
+            for face in (p.F_Cu, p.B_Cu):
+                if pad.IsOnLayer(face):
+                    anchors[pad.GetNetname(),face].append(
+                        (box.GetLeft(),box.GetTop(),box.GetRight(),box.GetBottom()))
+    current = snapshot(board)['tracks']
+    blocked = set()
+    for uid,t in current.items():
+        net, face = t['net'], t['layer']
+        if t['class'] == 'PCB_VIA':
+            x,y = t['start']
+            r = (t['width']+1)//2
+            for side in (p.F_Cu, p.B_Cu):
+                anchors[net,side].append((x-r,y-r,x+r,y+r))
+        elif t['class'] != 'PCB_TRACK':
+            blocked.add((net,face))
+        else:
+            traces[uid] = t
+            if ((uid in owned or uid not in original) and not t['locked']
+                    and uid not in protected and uid not in field['prerequisite_tracks']
+                    and net not in ('USB_DP','USB_DM')
+                    and field['roles'].get(uid) in (None, 'column_access', 'row_access')):
+                movable.add(uid)
+    movable = {u for u in movable if (traces[u]['net'], traces[u]['layer']) not in blocked}
+    changes = prune_contacts(traces, movable, anchors)
+    history = []
+    for uid, parts in changes.items():
+        t = traces[uid]
+        role = roles.pop(uid, field['roles'].get(uid))
+        if uid in original:
+            removed.add(uid)
+        board.Delete(items[uid])
+        for a,b in parts:
+            for new in _install(board, [a,b], t):
+                if role is not None:
+                    roles[new.m_Uuid.AsString()] = role
+        history.append(dict(net=t['net'], layer=board.GetLayerName(t['layer']),
+                            before=[t['start'], t['end']], after=parts))
+    return history
+
+
 def refine(board, field, *, owned, protected, deadline):
     state = snapshot(board)
     work = list(_work(board, state, field, owned, protected))
+    from .shared_turns import stable_runs
+    keep = stable_runs({u: state['tracks'][u] for u,role in field['roles'].items()
+                        if role.endswith('_access') and state['tracks'][u]['class']=='PCB_TRACK'})
     names = {t['net'] for t in state['tracks'].values()}
     neighbors = UniformNeighbors(_runs(state['tracks'], names), eligible_nets=names,
                                  min_edge_gap=0, min_run_nm=1000000, preferred_edge_gap_nm=200000)
@@ -167,6 +222,8 @@ def refine(board, field, *, owned, protected, deadline):
             return sum(neighbors.coverage(a, b, face, net, width)
                        for a, b in zip(points, points[1:]))
         for path in alternatives(old, width, coverage, pads):
+            if not keep(net, face, path, old):
+                continue
             if not _clear(board, router, items, path, chain, skip, caps=caps, same_net=by_net[net]):
                 continue
             removed.update(ids)
@@ -182,9 +239,20 @@ def refine(board, field, *, owned, protected, deadline):
             break
     for uid in removed:
         board.Delete(items[uid])
-    bundles = _align(board, field, owned, protected, removed, roles, deadline, deferred)
+    aligned = set()
+    bundles = _align(board, field, owned, protected, removed, roles, deadline, deferred,
+                     aligned=aligned)
+    # Reread live chains after a joint move. Adjacent elbows can share IDs
+    # until that point, and the same bend can be visible from either end.
+    while True:
+        changed = _align(board, field, owned, protected, removed, roles, deadline,
+                         deferred, aligned=aligned, pairs=True)
+        if not changed:
+            break
+        bundles.extend(changed)
+    contacts = _prune(board, state['tracks'], field, owned, protected, removed, roles)
     if removed:
         board.BuildConnectivity()
         if board.Zones() and not p.ZONE_FILLER(board).Fill(board.Zones()):
             raise ValueError('Corner cleanup plane refill failed')
-    return dict(candidates=len(work), rewrites=rewrites, bundles=bundles), removed, roles
+    return dict(candidates=len(work), rewrites=rewrites, bundles=bundles, contacts=contacts), removed, roles

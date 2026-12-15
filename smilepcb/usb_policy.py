@@ -7,7 +7,7 @@ DEFAULT_USB_MAX_LENGTH_NM=20_000_000
 def usb_trial_limits(start, deadline):
     """Cap optional corridor work independently of the final native pair proof."""
     finish = min(deadline, start + 8.0)
-    return min(start + 2.0, (start + finish) / 2), finish
+    return (start + finish) / 2, finish
 
 
 def resolve_usb_max_length_nm(max_length_nm=...):

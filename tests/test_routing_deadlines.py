@@ -7,12 +7,13 @@ from smilepcb.stm32 import route
 from smilepcb import usb_policy
 
 
-def test_usb_candidate_keeps_time_for_tuning_without_extending_optional_search():
+def test_usb_room_for_checked_common_turn_and_fallback():
     corridor, finish = usb_policy.usb_trial_limits(10, 70)
-    # A two-second optional search and another 2.1 s for routing and proof.
-    assert corridor <= 12
-    assert finish > 14.1
-    assert finish < 70
+    # A joint corridor taking three seconds must fit, with at least as
+    # much time left for fallback and proof in the same eight-second trial.
+    assert corridor > 13
+    assert finish - corridor >= corridor - 10
+    assert finish <= 18
 
 
 def test_usb_candidate_never_renews_a_nearly_expired_parent_budget():

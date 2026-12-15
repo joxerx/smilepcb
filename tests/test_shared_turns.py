@@ -49,3 +49,24 @@ def test_never_mix_sides_roles_or_two_branches_of_one_net():
         assert not list(groups(rows))
     rows = example()
     assert not list(proposals(next(groups(rows)), rows, 400000))
+
+
+def test_pair_with_different_offsets_aligns_on_the_common_exit():
+    rows = [dict(net=f'x{i}', role='column_access', layer=31, width=150000,
+                 path=[(0,i*1000000), (3000000+i*500000,i*1000000),
+                       (6000000,3000000+i*500000), (9000000,3000000+i*500000)])
+            for i in range(2)]
+    group = next(groups(rows, pairs=True))
+    paths = next(proposals(group, rows, 170000))
+    normals = [(q[1][1]-q[1][0])/sqrt(2) for q in paths]
+    assert abs(abs(normals[1]-normals[0])-500000)<=1
+    for q,s in zip(paths, group):
+        assert q[0]==rows[s.index]['path'][0] and q[-1]==rows[s.index]['path'][-1]
+
+
+def test_opposite_views_of_same_bend_claim_same_slot():
+    rows = example()
+    forward = next(groups(rows))
+    reverse = next(groups(rows, pairs=True))
+    assert forward[0].mirror != reverse[0].mirror
+    assert {s.bend_key(rows) for s in forward} == {s.bend_key(rows) for s in reverse}
