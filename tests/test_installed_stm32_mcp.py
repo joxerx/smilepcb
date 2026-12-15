@@ -109,8 +109,13 @@ request=json.load(sys.stdin)
 if request['generation']['output']=='after-cancel':
  print(json.dumps({'complete':False,'host_process':True}));raise SystemExit(0)
 child=subprocess.Popen([sys.executable,'-c','import time;time.sleep(30)'],start_new_session=True)
-Path('''+repr(str(pidfile))+''').write_text(str(child.pid))
-try:time.sleep(30)
+try:
+ # Publish the PID only after the file is closed and cleanup is armed.
+ ready = Path('''+repr(str(pidfile))+''')
+ pending = ready.with_suffix('.tmp')
+ pending.write_text(str(child.pid))
+ pending.replace(ready)
+ time.sleep(30)
 finally:
  try:os.killpg(child.pid,signal.SIGKILL)
  except ProcessLookupError:pass
