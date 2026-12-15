@@ -20,9 +20,16 @@ def main():
             sub.add_argument("--output", required=True, type=Path)
         if command in ("apply", "preview"):
             sub.add_argument("--plan", required=True, type=Path)
+    preview = commands.add_parser('infer-config', help='Preview an editable US keymap from KLE JSON')
+    preview.add_argument('--kle', required=True, type=Path)
+    preview.add_argument('--output', type=Path, help='New JSON file (default: stdout)')
+    preview.add_argument('--rgb', action='store_true', help='Enable per-key RGB')
     build = commands.add_parser('build', help='Build a new STM32 keyboard from KLE')
-    for name in ('kle','config','tools','output'):
+    for name in ('kle','tools','output'):
         build.add_argument('--'+name, required=True, type=Path)
+    config_mode = build.add_mutually_exclusive_group()
+    config_mode.add_argument('--config', type=Path, help='Explicit keyboard JSON instead of inferring a US keymap')
+    config_mode.add_argument('--rgb', action='store_true', help='Enable per-key RGB with automatic configuration')
     build.add_argument('--controller-source',required=True,type=Path)
     build.add_argument('--component-corridors',action='store_true',help='Experimental controller-local corridors; requires --unified-controller-plan')
     build.add_argument('--unified-controller-plan',action='store_true',help='Experimental joint MCU source batch and required local closure')
@@ -36,13 +43,25 @@ def main():
     build.add_argument('--placement-budget-s',type=int,default=220,help='Staged placement seconds per attempt (220..1200)')
     build.add_argument('--usb-max-length-mm',type=parse_usb_max_length_mm,default=...,dest='usb_max_length_nm',help='Absolute USB geometry cap in mm (default 20); none removes only this cap, not DRC/skew checks')
     args = parser.parse_args()
+    if args.command == 'infer-config':
+        try:
+            from .stm32.generate import layout_inputs
+            _, inputs = layout_inputs(args.kle, rgb=args.rgb)
+            if args.output is None:
+                print(inputs['keyboard.json'].decode(), end='')
+            else:
+                with args.output.open('xb') as target:
+                    target.write(inputs['keyboard.json'])
+        except (ValueError, OSError) as error:
+            parser.exit(1, str(error) + '\n')
+        return
     if args.command == 'build':
         try:
             from .stm32.generate import generate_keyboard
             result = generate_keyboard(args.kle,args.config,args.tools,args.output,
                 controller_source=args.controller_source,process_profile=args.process_profile,
                 usb_max_length_nm=args.usb_max_length_nm,component_corridors=args.component_corridors,
-                matrix_style=args.matrix_style,
+                matrix_style=args.matrix_style,rgb=args.rgb,
                 routing_quality=args.routing_quality,completion_budget_s=args.completion_budget_s,
                 placement_attempts=args.placement_attempts,placement_budget_s=args.placement_budget_s,coherent_via_banks=args.coherent_via_banks,unified_controller_plan=args.unified_controller_plan)
         except (ValueError,OSError,RuntimeError) as error:

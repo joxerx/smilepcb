@@ -290,3 +290,49 @@ def test_controller_preparation_seed_is_paired_before_native_worker_entry(tmp_pa
     monkeypatch.setattr(generate,'worker',checked)
     generate.generate_keyboard(kle,config,tmp_path/'tools.json',tmp_path/'paired-seed',controller_source=source)
     assert len(seen)==1 and donor_bytes(source)==b'test stage input'
+
+
+def test_build_from_kle_only_stages_replayable_config(tmp_path, monkeypatch):
+    from smilepcb import cli
+    from smilepcb.keyboard_layout import parse_layout
+
+    kle, config, source, calls = fake_pipeline(tmp_path, monkeypatch)
+    expected = json.loads(config.read_bytes())
+    config.write_text('unrelated file')
+    out = tmp_path / 'auto'
+    argv = ['smilepcb', 'build', '--kle', str(kle), '--rgb', '--tools', str(tmp_path/'tools.json'),
+            '--controller-source', str(source), '--output', str(out), '--matrix-style', 'ordered']
+    monkeypatch.setattr(sys, 'argv', argv)
+    cli.main()
+    assert [c[0] for c in calls] == ['extract', 'prepare-controller', 'placement', 'schematic', 'route', 'complete']
+    staged = out / 'inputs/keyboard.json'
+    resolved = json.loads(staged.read_bytes())
+    assert resolved['keycodes'] == expected['keycodes']
+    assert resolved['rgb'] is True
+    assert (out/'placement-0/project/keyboard.json').read_bytes() == staged.read_bytes()
+    assert json.loads((out/'inputs.json').read_bytes())['keyboard.json'] == generate.digest(staged)
+    info = json.loads((out/'result.json').read_bytes())['inferred_config']
+    replay = parse_layout(kle.read_text(), resolved, matrix_style='ordered')
+    assert info == {'path': 'inputs/keyboard.json', 'rgb': True,
+                    'disabled_key_ids': [k['id'] for k in replay['keys'] if k['keycode'] == 'KC_NO']}
+    assert config.read_text() == 'unrelated file'
+    monkeypatch.setattr(sys, 'argv', argv + ['--config', str(config)])
+    with pytest.raises(SystemExit) as conflict:
+        cli.main()
+    assert conflict.value.code == 2
+
+
+def test_reject_modified_inferred_input(tmp_path, monkeypatch):
+    kle, _, source, _ = fake_pipeline(tmp_path, monkeypatch)
+    original = generate.run_stage
+    out = tmp_path / 'tamper'
+
+    def stage(name, *args, **kwargs):
+        original(name, *args, **kwargs)
+        if name == 'complete':
+            (out/'inputs/keyboard.json').write_text('{}')
+
+    monkeypatch.setattr(generate, 'run_stage', stage)
+    with pytest.raises(ValueError, match='Saved layout inputs changed'):
+        generate.generate_keyboard(kle, tools_file=tmp_path/'tools.json', output=out, controller_source=source)
+    assert not (out/'result.json').exists()

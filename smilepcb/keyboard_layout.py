@@ -48,17 +48,44 @@ def mm(value):
 
 
 def parse_layout(kle_text, configuration, *, matrix_style="standard"):
-    """Preserve serialized identity; derive sparse matrix cells without a sidecar."""
+    """Validate an explicit sidecar, including when replaying a generated one."""
+    return resolve_layout(kle_text, configuration, matrix_style=matrix_style)[0]
+
+
+def resolve_layout(kle_text, configuration=..., *, matrix_style="standard", rgb=False):
+    """Return the layout and its reproducible config. Only omission enables inference."""
     if matrix_style not in ('standard', 'ordered'):
         raise ValueError('Unknown matrix style')
+    if type(rgb) is not bool:
+        raise ValueError('RGB selection must be boolean')
+    if configuration is not ... and rgb:
+        raise ValueError('Choose --config or --rgb. An explicit config already sets RGB.')
+    if configuration is not ...:
+        _validate_config(configuration)
     with localcontext(Context(prec=32)):
         try:
-            return _parse(kle_text, configuration, matrix_style)
+            rows = document(kle_text)
+            keys, nr = _geometry(rows)
+            if configuration is ...:
+                from .keyboard_keymap import infer_keycodes
+                metadata = rows[0] if isinstance(rows[0], dict) else {}
+                name = metadata.get('name')
+                if not isinstance(name, str) or not name.strip() or not re.fullmatch(r'[\w .()+%-]{1,80}', name):
+                    name = f"SmilePCB {len(keys)}"
+                configuration = dict(schema=1, name=name.strip(), profile=PROFILE,
+                                     rgb=rgb, keycodes=infer_keycodes(keys))
+                _validate_config(configuration)
+            codes = configuration['keycodes']
+            if len(codes) != len(keys):
+                raise ValueError('Provide one keycode per serialized KLE key')
+            for key, code in zip(keys, codes):
+                key['keycode'] = code
+            return _layout(kle_text, configuration, matrix_style, keys, nr), configuration
         except DecimalException as error:
             raise ValueError('Unsupported coordinate precision') from error
 
 
-def _parse(text, config, matrix_style):
+def _validate_config(config):
     if not isinstance(config, dict) or set(config) != {'schema', 'name', 'profile', 'keycodes', 'rgb'}:
         raise ValueError('Configuration requires schema, name, profile, keycodes and rgb')
     if type(config['schema']) is not int or config['schema'] != 1 or config['profile'] != PROFILE:
@@ -70,7 +97,9 @@ def _parse(text, config, matrix_style):
     codes = config['keycodes']
     if not isinstance(codes, list) or any(not isinstance(c, str) or not re.fullmatch(r'KC_[A-Z0-9_]{1,32}', c) for c in codes):
         raise ValueError('Provide safe, explicit QMK KC_ identifiers')
-    rows = document(text)
+
+
+def _geometry(rows):
     if not isinstance(rows, list) or not 1 <= len(rows) <= 10:
         raise ValueError('Expected bounded complete KLE JSON')
     y = Decimal(0)
@@ -122,7 +151,7 @@ def _parse(text, config, matrix_style):
             number(x); number(y)
         row_index += 1
         y += 1
-    if not raw or len(codes) != len(raw):
+    if not raw:
         raise ValueError('Provide one keycode per serialized KLE key')
     origin_x = min(v[0] for v in raw)
     origin_y = min(v[1] for v in raw)
@@ -141,8 +170,11 @@ def _parse(text, config, matrix_style):
         keys.append({'id': index + 1, 'matrix': [r, c], 'position_u': [float(x), float(y)],
                      'size_u': [float(width), float(height)],
                      'center_mm': [mm(x + width / 2), mm(y + height / 2)],
-                     'label': label, 'keycode': codes[index]})
-    nr = row_index
+                     'label': label})
+    return keys, row_index
+
+
+def _layout(text, config, matrix_style, keys, nr):
     from .keyboard_matrix import align_matrix_columns
     nc = align_matrix_columns(keys,nr,ordered=matrix_style == "ordered")
     if nr > len(ROW_PINS): raise ValueError('Too many electrical rows')

@@ -143,7 +143,9 @@ def test_mcp_import_does_not_select_native_runtime_before_generation_configurati
 def test_mcp_generation_tool_is_advertised_with_explicit_paths(tmp_path):
     from smilepcb.mcp_server import build_server
     tools=asyncio.run(build_server(tmp_path).list_tools());tool=next(t for t in tools if t.name=='generate_keyboard')
-    assert set(tool.inputSchema['required'])=={'kle','config','tools','output','controller_source'}
+    assert set(tool.inputSchema['required'])=={'kle','tools','output','controller_source'}
+    assert tool.inputSchema['properties']['rgb']['default'] is False
+    assert 'config' in tool.inputSchema['properties']
     assert tool.annotations.readOnlyHint is False and tool.annotations.idempotentHint is False
     assert tool.inputSchema['properties']['placement_budget_s']['default']==220
 
@@ -187,3 +189,16 @@ def test_mcp_advertises_legacy_usb_default_and_nullable_opt_out(tmp_path):
 def test_generation_rejects_unknown_matrix_style(tmp_path,bad):
     with pytest.raises(ValueError,match='matrix_style'):
         mcp_jobs.generation_arguments(tmp_path,{**options(tmp_path),'matrix_style':bad})
+
+
+def test_generation_allows_inferred_keymap_in_workspace(tmp_path):
+    payload = options(tmp_path)
+    payload.pop('config')
+    args, kwargs = mcp_jobs.generation_arguments(tmp_path, dict(payload, rgb=True))
+    assert args[1] is None and kwargs['rgb'] is True
+    args, _ = mcp_jobs.generation_arguments(tmp_path, dict(payload, config=None))
+    assert args[1] is None
+    with pytest.raises(ValueError, match='config or rgb'):
+        mcp_jobs.generation_arguments(tmp_path, dict(payload, config='config.json', rgb=True))
+    with pytest.raises(ValueError, match='boolean'):
+        mcp_jobs.generation_arguments(tmp_path, dict(payload, rgb=1))

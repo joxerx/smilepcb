@@ -17,8 +17,8 @@ from .usb_policy import resolve_usb_max_length_nm
 
 
 
-_GENERATION_PATHS=('kle','config','tools','output','controller_source')
-_GENERATION_OPTIONS={'matrix_style','process_profile','routing_quality','completion_budget_s','placement_attempts','placement_budget_s','usb_max_length_nm','coherent_via_banks','unified_controller_plan','component_corridors'}
+_GENERATION_PATHS=('kle','tools','output','controller_source')
+_GENERATION_OPTIONS={'rgb','matrix_style','process_profile','routing_quality','completion_budget_s','placement_attempts','placement_budget_s','usb_max_length_nm','coherent_via_banks','unified_controller_plan','component_corridors'}
 
 
 def generation_timeout(payload):
@@ -31,17 +31,21 @@ def generation_timeout(payload):
 
 
 def generation_arguments(workspace,payload):
-    if not isinstance(payload,dict) or not set(_GENERATION_PATHS)<=set(payload) or set(payload)-set(_GENERATION_PATHS)-_GENERATION_OPTIONS:
+    if not isinstance(payload,dict) or not set(_GENERATION_PATHS)<=set(payload) or set(payload)-set(_GENERATION_PATHS)-{'config'}-_GENERATION_OPTIONS:
         raise ValueError('Generation requires explicit workspace input/output/source paths')
     generation_timeout(payload)
     resolve_usb_max_length_nm(payload.get('usb_max_length_nm',...))
     if payload.get('matrix_style', 'standard') not in ('standard', 'ordered'):
         raise ValueError('matrix_style must be standard or ordered')
-    for name in ('coherent_via_banks','unified_controller_plan','component_corridors'):
+    for name in ('rgb','coherent_via_banks','unified_controller_plan','component_corridors'):
         if name in payload and type(payload[name]) is not bool:raise ValueError(name+' must be boolean')
+    if payload.get('rgb') and payload.get('config') is not None:
+        raise ValueError('Choose config or rgb. An explicit config already sets RGB.')
     if payload.get('component_corridors') and not payload.get('unified_controller_plan'):raise ValueError('Component corridors require unified controller planning')
-    paths={}
-    for name in _GENERATION_PATHS:
+    paths={'config': None}
+    for name in (*_GENERATION_PATHS, 'config'):
+        if name == 'config' and payload.get(name) is None:
+            continue
         value=payload[name]
         if not isinstance(value,str) or not value or '\x00' in value:raise ValueError('Invalid generation workspace path: '+name)
         raw=workspace/value;path=raw.resolve()

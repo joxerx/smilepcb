@@ -2,6 +2,15 @@
 
 Changes are recorded here and on the GitHub Releases page.
 
+## Unreleased
+
+- Build from supported KLE and KLE-ng JSON with an optional keyboard config
+  in the CLI and MCP. Infer a single US QMK layer, report disabled keys and
+  save the generated config with the build inputs. Enable lighting with
+  `--rgb` or keep using the RGB selection in an explicit config.
+- Preview or save the inferred mapping with `smilepcb infer-config` before
+  running the hardware tools.
+
 ## 1.1.0 — 2026-12-15
 
 - Resume interrupted placement scans at the first unverified pose. Try

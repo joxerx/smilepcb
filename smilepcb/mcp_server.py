@@ -17,19 +17,23 @@ def build_server(workspace):
     jobs = JobRunner(workspace)
 
     @server.tool(annotations={"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False})
-    async def generate_keyboard(kle: str,config: str,tools: str,output: str,controller_source: str,
+    async def generate_keyboard(kle: str,tools: str,output: str,controller_source: str,
+                                config: str | None=None,rgb: bool=False,
                                 process_profile: str='fr4-2l-1oz-0p5-0p2',routing_quality: str='turns',
                                 completion_budget_s: int=3600,placement_attempts: int=8,placement_budget_s: int=220,usb_max_length_nm: int | None=20_000_000,
                                 coherent_via_banks: bool=False,unified_controller_plan: bool=False,component_corridors: bool=False,
                                 matrix_style: Literal['standard', 'ordered']='standard') -> dict:
-        """Build a new supported STM32 keyboard from explicit workspace KLE/config.
+        """Build a new supported STM32 keyboard from workspace KLE JSON.
+
+        Omit config to infer one US layer. Unknown keys become KC_NO. Set rgb=True
+        only in automatic mode. A supplied config controls both RGB and keycodes.
 
         Use matrix_style="ordered" and coherent_via_banks=True to request lateral bundles.
         The pinned public donor must already be provisioned. Output must be new and
         one heavy job runs at a time. Cancellation stops the owned native job.
         Complete acceptance requires native checks, connectivity and matching QMK.
         """
-        return await jobs.generate(dict(kle=kle,config=config,tools=tools,output=output,
+        return await jobs.generate(dict(kle=kle,config=config,rgb=rgb,tools=tools,output=output,
             controller_source=controller_source,process_profile=process_profile,routing_quality=routing_quality,
             completion_budget_s=completion_budget_s,placement_attempts=placement_attempts,placement_budget_s=placement_budget_s,
             usb_max_length_nm=usb_max_length_nm,coherent_via_banks=coherent_via_banks,unified_controller_plan=unified_controller_plan,component_corridors=component_corridors,

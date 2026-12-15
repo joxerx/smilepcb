@@ -70,9 +70,23 @@ Follow the [STM32 setup guide](docs/workflows/stm32.md).
 
 ## Build from KLE
 
-Supply a KLE file, its matrix/config sidecar, explicit tool paths, the pinned
-public donor directory and a new output directory. The parser supports bounded
-unrotated MX layouts; it does not accept every KLE feature or controller family.
+Export a complete KLE JSON array from KLE or KLE-ng. SmilePCB accepts
+unrotated rectangular MX keys in the [supported sizes](docs/workflows/stm32.md#inputs-and-run).
+The build still needs explicit tool paths, the pinned public donor directory
+and a new output directory.
+
+**In the development version**, omit `--config` to infer one US QMK layer
+from the legends. Add `--rgb` for per-key lighting. Preview the assignments
+without KiCad or QMK before starting a build.
+
+```sh
+smilepcb infer-config --kle ./layout.kle.json --rgb --output ./keyboard.json
+```
+
+Check any keys reported as `KC_NO`. They are disabled until you assign a code.
+Pass the edited file with `--config`, or replace `--config ./keyboard.json`
+with `--rgb` in the command below to use the inferred keymap directly.
+The published 1.1.0 release requires the explicit file.
 
 Run the ordered profile used for qualification with the following options.
 

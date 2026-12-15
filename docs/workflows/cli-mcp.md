@@ -60,6 +60,11 @@ self-contained introductory example in this release.
 ## Fresh STM32 generation
 
 The installed CLI and MCP tool `generate_keyboard` use the same generator.
+In the development version you can omit `config` to infer a single US QMK
+layer from standard KLE or KLE-ng JSON. Set `"rgb": true` for lighting in
+that mode. With an explicit config, leave lighting to the file. Check
+`inferred_config.disabled_key_ids` for keys assigned `KC_NO`. The
+[STM32 input guide](stm32.md#inputs-and-run) lists the supported geometry.
 The example below selects the ordered 1.0.0 RGB profile. Omit
 `matrix_style` to keep the standard geometry. The explicit null USB length
 cap retains clearance, skew and connectivity checks. Omitting that option

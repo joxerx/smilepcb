@@ -15,7 +15,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from smilepcb.keyboard_tools import load_tools,configure_kicad
-from smilepcb.keyboard_layout import parse_layout
+from smilepcb.keyboard_layout import parse_layout, resolve_layout
 from .context import run_context,STAGED_GENERATION_PROFILE
 from .fixture_inputs import load_fixture
 from smilepcb.usb_policy import resolve_usb_max_length_nm,parse_usb_max_length_mm
@@ -97,18 +97,38 @@ def run_stage(name,command,timeout,*,out,env,history,started):
         (out/(name+'-attempt.json')).write_text(json.dumps(attempt,indent=2)+'\n')
 
 
+def _disabled_ids(layout):
+    return [key['id'] for key in layout['keys'] if key['keycode'] == 'KC_NO']
+
+
+def layout_inputs(kle_file, config_file=None, *, matrix_style='standard', rgb=False):
+    """Resolve once, then stage the same bytes used for validation and replay."""
+    paths = {'layout.kle.json': Path(kle_file)}
+    if config_file is not None:
+        paths['keyboard.json'] = Path(config_file)
+    if any(p.is_symlink() or not p.is_file() or p.stat().st_size > 65536 for p in paths.values()):
+        raise ValueError('Layout inputs must be bounded regular JSON files')
+    data = {name: path.read_bytes() for name, path in paths.items()}
+    config = json.loads(data['keyboard.json']) if config_file is not None else ...
+    layout, resolved = resolve_layout(data['layout.kle.json'].decode('utf-8'), config,
+                                      matrix_style=matrix_style, rgb=rgb)
+    if config_file is None:
+        data['keyboard.json'] = (json.dumps(resolved, indent=2) + '\n').encode()
+        disabled = _disabled_ids(layout)
+        if disabled:
+            print('Warning: KC_NO disables keys at these 1-based KLE positions: '
+                  + ', '.join(map(str, disabled)) + '. Review the keymap before flashing.', file=sys.stderr)
+    return layout, data
+
+
 def _execute(kle_file,config_file,tools_file,output,controller_source,args):
-    kle_file,config_file,tools_file=map(Path,(kle_file,config_file,tools_file))
+    kle_file,tools_file=map(Path,(kle_file,tools_file))
     output=Path(output)
     if output.exists() or output.is_symlink():raise ValueError('Select a new output directory')
     out=output.resolve()
     if any(part in ('site-packages','dist-packages') for part in out.parts) or out.is_relative_to(PACKAGE):
         raise ValueError('Output must be outside the installed package')
-    if any(p.is_symlink() or not p.is_file() or p.stat().st_size>65536 for p in (kle_file,config_file)):
-        raise ValueError('Layout inputs must be bounded regular JSON files')
-    input_bytes={'layout.kle.json':kle_file.read_bytes(),'keyboard.json':config_file.read_bytes()}
-    layout=parse_layout(input_bytes['layout.kle.json'].decode('utf-8'),json.loads(input_bytes['keyboard.json']),
-                        matrix_style=getattr(args, 'matrix_style', 'standard'))
+    layout,input_bytes=layout_inputs(kle_file,config_file,matrix_style=getattr(args,'matrix_style','standard'),rgb=args.rgb)
     from smilepcb.keyboard_process import process_rules
     from smilepcb.routing_quality import quality_profile
     process_rules(args.process_profile);quality_profile(args.routing_quality)
@@ -144,10 +164,12 @@ def _execute(kle_file,config_file,tools_file,output,controller_source,args):
         raise
 
 
-def generate_keyboard(kle_file,config_file,tools_file,output,*,controller_source,
+def generate_keyboard(kle_file,config_file=None,tools_file=None,output=None,*,controller_source,rgb=False,
                       process_profile='fr4-2l-1oz-0p5-0p2',routing_quality='turns',
                       completion_budget_s=3600,placement_attempts=8,placement_budget_s=220,coherent_via_banks=False,unified_controller_plan=False,component_corridors=False,usb_max_length_nm=...,matrix_style="standard"):
-    """Generate from supported user KLE/config; accept only final native/QMK proof."""
+    """Generate from KLE with an optional explicit keymap and require native/QMK proof."""
+    if tools_file is None or output is None:
+        raise ValueError('Provide tools_file and output')
     if type(coherent_via_banks) is not bool:raise ValueError('Coherent via banks must be boolean')
     if type(unified_controller_plan) is not bool:raise ValueError('Unified controller plan must be boolean')
     if type(component_corridors) is not bool:raise ValueError('Component corridors must be boolean')
@@ -157,6 +179,7 @@ def generate_keyboard(kle_file,config_file,tools_file,output,*,controller_source
         completion_budget_s=completion_budget_s,placement_attempts=placement_attempts,placement_budget_s=placement_budget_s,
         preserve_core_routing=False,optimize_matrix_gpio=True,stop_after_placement=False,
         joint_controller=False,joint_board=False,with_fanout=False,routing_candidates=1)
+    args.rgb = rgb
     return _execute(kle_file,config_file,tools_file,output,controller_source,args)
 
 
@@ -326,7 +349,10 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
                   cold_history=history,cold_elapsed_s=time.monotonic()-started,donor_unchanged=True,routing_quality=args.routing_quality,
                   generation_profile=STAGED_GENERATION_PROFILE if args.native_staged else result.get('generation_profile','native'))
     if any(digest(path)!=source_hashes[name] for name,path in source_files.items()):raise ValueError('Public controller source changed')
-    if digest(kle_file)!=input_hashes['layout.kle.json'] or digest(config_file)!=input_hashes['keyboard.json']:raise ValueError('Layout inputs changed during generation')
+    if config_file is None:
+        result['inferred_config'] = dict(path='inputs/keyboard.json', rgb=validated_layout['rgb'],
+                                         disabled_key_ids=_disabled_ids(validated_layout))
+    if digest(kle_file)!=input_hashes['layout.kle.json'] or (config_file is not None and digest(config_file)!=input_hashes['keyboard.json']):raise ValueError('Layout inputs changed during generation')
     if any(digest(inputs/name)!=sha for name,sha in input_hashes.items()):raise ValueError('Saved layout inputs changed during generation')
     (out/'result.json').write_text(json.dumps(result,indent=2)+'\n');print('Fresh KLE -> PCB -> QMK accepted',file=sys.stderr,flush=True)
 
@@ -355,7 +381,9 @@ def main(argv=None,*,compatibility_workspace=None):
     parser.add_argument('--routing-quality',choices=('legacy','turns'),default='legacy',help='Optional native path cost: length plus a positive bend penalty')
     parser.add_argument('--output',type=Path)
     parser.add_argument('--kle',type=Path)
-    parser.add_argument('--config',type=Path)
+    config_mode = parser.add_mutually_exclusive_group()
+    config_mode.add_argument('--config',type=Path)
+    config_mode.add_argument('--rgb',action='store_true')
     parser.add_argument('--controller-source',type=Path)
     args=parser.parse_args(argv)
     if not 220<=args.placement_budget_s<=1200:parser.error('Placement budget must be 220..1200 seconds')
@@ -374,8 +402,8 @@ def main(argv=None,*,compatibility_workspace=None):
     if args.joint_controller and args.joint_board:parser.error('Choose one joint routing scope')
     if args.joint_board and args.stop_after_placement:parser.error('Full-board feasibility requires the routing stage')
 
-    if args.kle is not None or args.config is not None:
-        if args.kle is None or args.config is None:parser.error('Provide both --kle and --config')
+    if args.kle is not None or args.config is not None or args.rgb:
+        if args.kle is None:parser.error('Provide --kle with --config or --rgb')
         kle,config=args.kle,args.config
     else:
         fixture,inputs,_=load_fixture(SCRIPTS/'inputs',args.fixture)

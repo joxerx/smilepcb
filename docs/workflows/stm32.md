@@ -71,11 +71,39 @@ new generated project. This is not permission to substitute private hardware.
 
 ## Inputs and run
 
-Provide complete KLE JSON plus a bounded `keyboard.json` sidecar. The schema has
-`schema:1`, a name, profile `stm32f072-mx-mini-e-udb-c5`, one safe `KC_...` keycode
-per serialized key and Boolean `rgb`. Supported geometry is unrotated, with
-bounded MX key sizes; unsupported compound/rotated keys are rejected. The same
-model derives matrix cells, physical terminals, final GPIOs, schematics and QMK.
+Use a complete, strict KLE JSON array from KLE or KLE-ng. A raw editor
+fragment, a VIA definition or a QMK keymap is a different format. The parser
+accepts up to 128 keys within 32u by 10u, subject to the available GPIOs.
+Supported widths are 1, 1.25, 1.5, 1.75, 2, 2.25, 2.75, 3 and 6.25u.
+Tall keys must be 1u by 2u. Rotations, compound keys such as ISO Enter,
+and overlapping layout options are rejected.
+
+In the development version, omit `--config` to generate a starter
+`keyboard.json` from the legends. RGB defaults to off. Use `--rgb` to enable it.
+Preview the JSON on stdout or save a new file to edit.
+
+```sh
+smilepcb infer-config --kle layout.kle.json
+smilepcb infer-config --kle layout.kle.json --rgb --output keyboard.json
+```
+
+Inference targets a single US QMK layer. It recognizes common labels,
+shifted US symbol pairs, a blank 6.25u spacebar, left and right modifiers by
+position and a conventional numeric keypad anchored by Num Lock. It cannot
+reconstruct Fn behavior, macros, custom layers or regional keymaps.
+Unknown or ambiguous legends keep their physical switch and default to
+`KC_NO`. Review the one-based key positions printed on stderr before flashing.
+The order is the order of the key strings in the KLE file.
+
+The build saves the resolved file as `inputs/keyboard.json` and hashes it
+alongside the original KLE. For automatic builds, `result.json` includes
+`inferred_config.disabled_key_ids`. Edit a copy and use `--config` for
+a repeatable build. An explicit config supplies both lighting and keycodes
+and cannot be combined with `--rgb`. It must contain `schema` set to 1,
+a `name`, the `profile` value `stm32f072-mx-mini-e-udb-c5`, a `keycodes`
+array with one safe `KC_...` identifier per key and a Boolean `rgb`. This
+explicit mode also works with 1.1.0. Both modes use the same matrix,
+placement, routing and verification pipeline.
 
 Installed package resources include three example input directories. To copy a
 fixture into your working directory without needing a checkout:
