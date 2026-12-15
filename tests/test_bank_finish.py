@@ -103,7 +103,7 @@ def test_interrupted_promotion_restores_all_files(tmp_path, monkeypatch, failed)
     assert all((src / name).read_bytes() == b"old" for name in names)
 
 
-@pytest.mark.parametrize("case", ["valid", "timeout", "skip", "gap", "usb", "warning", "unproved", "no_time"])
+@pytest.mark.parametrize("case", ["valid", "timeout", "skip", "gap", "usb", "warning", "unproved", "no_time", "expiry_during_promotion"])
 @pytest.mark.parametrize("tidy", [False, True])
 def test_only_publish_a_proven_copy(tmp_path, monkeypatch, case, tidy):
     from smilepcb import lab_tools
@@ -149,6 +149,12 @@ def test_only_publish_a_proven_copy(tmp_path, monkeypatch, case, tidy):
     monkeypatch.setattr(provenance, "inventory", lambda _: {})
     monkeypatch.setattr(provenance, "record_creation", recorded)
     deadline = time.perf_counter() + (5 if case == "no_time" else 300)
+    if case == "expiry_during_promotion":
+        # Expire after the first real rename, before the next receipt can move.
+        from types import SimpleNamespace
+        def now():
+            return deadline if (src / stage.MARKER).read_bytes() == b"candidate" else deadline - 300
+        monkeypatch.setattr(stage, "time", SimpleNamespace(perf_counter=now))
     actual, checks, status = stage.finish(src, tmp_path, entry, clean, protected=[],
                                            deadline=deadline, verify=verify, tidy=tidy)
     assert status["accepted"] is (case == "valid")

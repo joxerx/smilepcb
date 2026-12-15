@@ -33,6 +33,14 @@ def test_kle_ng_shift_pairs_spaced_legends_and_modifiers():
     assert [k["keycode"] for k in layout["keys"]] == config["keycodes"]
 
 
+@pytest.mark.parametrize("offset, expected", [(1.1, "KC_PPLS"), (1.101, "KC_NO")])
+def test_keypad_respects_fractional_layout_origins(offset, expected):
+    rows = [["Esc", {"x": 0.1}, "Num Lock", "/", "*", "-"],
+            [{"x": offset}, "7\nHome", "8\n↑", "9\nPgUp", "+"]]
+    _, config = resolve_layout(json.dumps(rows))
+    assert config["keycodes"][-1] == expected
+
+
 def test_keypad_uses_physical_position_not_key_order():
     rows = [["1", "Num Lock", "/", "*", "-"],
             ["Enter", "7\nHome", "8\n↑", "9\nPgUp", {"h": 2}, "+"],

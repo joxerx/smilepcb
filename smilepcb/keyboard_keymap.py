@@ -1,4 +1,5 @@
 """Conservative inference of a single US QMK layer from KLE legends."""
+from decimal import Decimal
 from string import ascii_uppercase, digits
 
 
@@ -48,7 +49,10 @@ def _code(key, labels, middle, pads):
     if not labels:
         return 'SPC' if width == 6.25 else 'NO'
     for px, py in pads:
-        cell = _PAD.get((x - px, y - py))
+        # KLE positions were serialized from decimal units. Subtract in the
+        # same units so fractional origins still land on exact keypad cells.
+        cell = _PAD.get((Decimal(str(x)) - Decimal(str(px)),
+                         Decimal(str(y)) - Decimal(str(py))))
         if cell:
             code, aliases = cell
             words = aliases.split()

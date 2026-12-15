@@ -150,11 +150,11 @@ def finish(project, out, independent, checks, *, protected, deadline, verify, ti
             raise ValueError("Bank verification failed")
         actual = rule_checks(trial, folder / "checks", "keyboard", timeout_s=240, deadline=deadline)
         require_clean_rules(actual)
+        # The approved entry is also the before-view for this exact cold run.
+        shutil.copyfile(project / BOARD, folder / "before.kicad_pcb")
+        promote(project, trial, deadline)
     except (ValueError, RuntimeError, TimeoutError, subprocess.TimeoutExpired) as exc:
         return independent, checks, {"accepted": False, "reason": str(exc)[:800]}
-    # The approved entry is also the before-view for this exact cold run.
-    shutil.copyfile(project / BOARD, folder / "before.kicad_pcb")
-    promote(project, trial, deadline)
     status["elapsed_s"] = time.perf_counter() - started
     return candidate, actual, status
 
