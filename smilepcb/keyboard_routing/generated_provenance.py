@@ -7,6 +7,7 @@ source-interface and field guards still decide whether an edit is admissible.
 """
 from contextlib import contextmanager
 from copy import deepcopy
+from functools import lru_cache
 import json
 import os
 from pathlib import Path
@@ -23,9 +24,9 @@ CREATORS={'usb','key_data_access','controller_ports','local_modules','controller
     'prune_reported_tails','import_open','negotiate','local','seed','joint_repair','provisional'}
 
 
-def _tree(board):
+def _parse(data):
     import sexpdata
-    try:tree=sexpdata.loads(_read(Path(board)).decode('utf-8'),nil=None,true=None,false=None)
+    try:tree=sexpdata.loads(data.decode('utf-8'),nil=None,true=None,false=None)
     except (ValueError,AssertionError) as error:raise ValueError('Invalid saved board expression') from error
     if s.tag(tree)!='kicad_pcb':raise ValueError('Invalid saved board root')
     return tree
@@ -37,9 +38,8 @@ def _canonical(value):
     return str(value)
 
 
-def inventory(board):
-    """Bind every copper UUID to its net name and complete serialized properties."""
-    tree=_tree(board)
+def _inventory(data):
+    tree=_parse(data)
     names={n[1]:str(n[2]) for n in tree if s.tag(n)=='net' and len(n)>2}
     result={}
     for node in tree:
@@ -53,8 +53,21 @@ def inventory(board):
     return result
 
 
+# Consecutive workers usually consume the exact bytes just checked at the
+# last handoff. Never reuse file metadata, ownership or an admission result.
+_last_inventory = lru_cache(maxsize=1)(_inventory)
+
+
+def inventory(board):
+    """Return caller-owned bindings, checking the regular file on every read."""
+    data=_read(Path(board))
+    if len(data)>8*1024*1024:
+        return _inventory(data)
+    return deepcopy(_last_inventory(data))
+
+
 def has_zones(board):
-    return any(s.tag(node)=='zone' and s.one(node,'keepout') is None for node in _tree(board))
+    return any(s.tag(node)=='zone' and s.one(node,'keepout') is None for node in _parse(_read(Path(board))))
 
 
 def _load(board,before):

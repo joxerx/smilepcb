@@ -1,6 +1,8 @@
 """Bounded rerouting of generated MCU feeders around an immutable key field."""
 import time
 
+_REPAIR_WINDOW_S = 78
+
 
 def displaced_ids(before,live,*,removed,protected,nets):
     """Validate the local carve and identify only its already-removed blockers."""
@@ -119,6 +121,37 @@ def _unrestored_nets(trial):
     return lost
 
 
+def _bypass_witness(missing, after, removed, tracks):
+    """Only original cut objects on newly split matrix nets can guide a detour."""
+    if sum(missing.values()) != 1 or missing.keys() & after.keys():
+        return []
+    cuts = {uid: tracks[uid]['net'] for uid in removed if tracks[uid]['net'] in after}
+    # One or two broken neighbours still get the usual local restoration.
+    return sorted(cuts) if len(set(cuts.values())) >= 3 else []
+
+
+def _first_wave(board, nets, protected, *, deadline, allow_bypass, **options):
+    """Compare a detour with a disruptive single-gap repair on the same clock."""
+    probe = allow_bypass and deadline - time.monotonic() > 2 * _REPAIR_WINDOW_S + 12
+    history = _repair_feeders(board, nets, protected, deadline=deadline,
+                              **options, **({'probe_bypass': True} if probe else {}))
+    if not history or not history[-1].get('bypass_ids'):
+        return history
+    # The first wave has rolled back exactly. Protect only the physical cuts
+    # for one candidate. Leave one normal repair window for the original path.
+    rejected = history[-1]
+    stop = min(deadline - _REPAIR_WINDOW_S, time.monotonic() + _REPAIR_WINDOW_S)
+    if stop - time.monotonic() > 12:
+        rows = _repair_feeders(board, nets, protected | set(rejected['bypass_ids']),
+                               deadline=stop, bypass=True, **options)
+        history.extend(rows)
+        if rows and rows[-1]['accepted']:
+            return history
+    # No extra protections or probe limits leak into the fallback ladder.
+    history.extend(_repair_feeders(board, nets, protected, deadline=deadline, **options))
+    return history
+
+
 def repair_feeders(board, nets, protected, *, deadline, ports=None, source_ports=None, target_order=None, participant_ownership=None, group_only=False):
     """Repair a group or start with individual physical targets within one clock."""
     from .interface_launches import current_launches, interface_identity
@@ -129,8 +162,9 @@ def repair_feeders(board, nets, protected, *, deadline, ports=None, source_ports
     sources = source_ports if source_ports is not None else list(initial_ports.values())
     participant_options={'participant_ownership':participant_ownership} if participant_ownership is not None else {}
     if target_order is None:
-        history = _repair_feeders(board, nets, protected, deadline=deadline,
-                                  ports=ports, source_ports=sources,**participant_options)
+        history = _first_wave(board, nets, protected, deadline=deadline,
+                              allow_bypass=participant_ownership is not None and not group_only,
+                              ports=ports, source_ports=sources, **participant_options)
         if group_only:
             return history
         pending = dict(history[-1].get('retained_pending', {})) if history else {}
@@ -192,7 +226,7 @@ def repair_feeders(board, nets, protected, *, deadline, ports=None, source_ports
                 if available <= 12:
                     break
                 may_retry = attempt + 1 < max_attempts and available >= 32
-                search_share=max(24,min(78,available/2)) if participant_ownership is not None else 24
+                search_share=max(24,min(_REPAIR_WINDOW_S,available/2)) if participant_ownership is not None else 24
                 stop = min(cutoff - 16, now + search_share) if may_retry else cutoff
                 if participant_ownership is not None:
                     from smilepcb.native_worker import snapshot
@@ -265,7 +299,7 @@ def repair_feeders(board, nets, protected, *, deadline, ports=None, source_ports
 
 
 
-def _restore_participant_partitions(board,partitions,affected,pad_nets,matrix_nets,factory,*,deadline,history=None,grids=(500000,125000)):
+def _restore_participant_partitions(board,partitions,affected,pad_nets,matrix_nets,factory,*,deadline,history=None,grids=(500000,125000),quick_coarse=False):
     from .completion import pad_partitions
     rows=[] if history is None else history;added=set()
     def connected(group,current):return any(set(group)<=set(other) for other in current)
@@ -299,6 +333,11 @@ def _restore_participant_partitions(board,partitions,affected,pad_nets,matrix_ne
             row['history'].append(attempt);row.pop('restored',None);row['partition_proof_checked']=False
             router=factory(board,deadline=search_stop,compact=True)
             router.grid_step=grid;router.connection_budget_s=20;router.search_budget_s=20;router.routing_penalty=None
+            if quick_coarse and grid > min(grids):
+                # A coarse grid can miss an entire narrow corridor. Transfer
+                # difficult searches to the fine grid before starving siblings.
+                router.search_expansion_limit = min(2000, getattr(router, 'search_expansion_limit', 200000))
+                attempt['expansion_limit'] = router.search_expansion_limit
             try:
                 from .native_graph import route_components
                 try:
@@ -320,7 +359,8 @@ def _restore_participant_partitions(board,partitions,affected,pad_nets,matrix_ne
     return rows,added
 
 
-def _repair_feeders(board,nets,protected,*,deadline,ports=None,source_ports=None,participant_ownership=None):
+def _repair_feeders(board,nets,protected,*,deadline,ports=None,source_ports=None,participant_ownership=None,
+                    probe_bypass=False,bypass=False):
     from copy import deepcopy
     from smilepcb.native_worker import snapshot
     from .matrix import KeyboardRouter
@@ -355,7 +395,7 @@ def _repair_feeders(board,nets,protected,*,deadline,ports=None,source_ports=None
         graph=copper_graph(board,covered|{q['net'] for q in current},deadline)
         missing=_pad_state(graph,nets)['missing']
         if not missing:break
-        started=time.monotonic();stop=min(deadline-2,started+78);before=snapshot(board)
+        started=time.monotonic();stop=min(deadline-2,started+_REPAIR_WINDOW_S);before=snapshot(board)
         guards,retained,dormant=_repair_interfaces(before,nets,missing,current,sources,immutable,participant_ids=participant_ids)
         resolved=resolved_interfaces(guards,set(),graph) if graph is not None else set()
         if not retained<=before['tracks'].keys():raise ValueError('Missing protected repair copper')
@@ -366,6 +406,8 @@ def _repair_feeders(board,nets,protected,*,deadline,ports=None,source_ports=None
             copy=t.Duplicate();copy.SetUuid(p.KIID(t.m_Uuid.AsString()));copies[t.m_Uuid.AsString()]=copy
         accepted=False;row={'before':missing,'accepted':False,'dormant_interface_nets':dormant,
                            'protected_live_ids':sorted(retained-immutable)}
+        if bypass:
+            row['bypass'] = True
         try:
             # A nested inventory replaces stale outer advanced terminals before
             # any closed feeder can be displaced. Its original source objects
@@ -478,8 +520,16 @@ def _repair_feeders(board,nets,protected,*,deadline,ports=None,source_ports=None
                         created.update(getattr(router,'added',()))
                         attempts.append({'grid_nm':grid,'phase':phase,'connections':count,'graph':getattr(router,'graph_diagnostic',{})})
                 if participant_ownership is not None and displaced:
+                    if probe_bypass and len(displaced & nets) >= 3 and sum(missing.values()) == 1:
+                        after = pending_matrix(board, nets, stop)
+                        cuts = _bypass_witness(missing, after, removed_originals, before['tracks'])
+                        if cuts:
+                            row.update(after=after, bypass_ids=cuts,
+                                       reason='Deferred restoration of a split group to try a detour')
+                            break  # finally restores and checks the entire starting snapshot.
                     pad_nets={q['uuid']:q['net'] for f in before['footprints'].values() for q in f['pads']}
-                    rows,added=_restore_participant_partitions(board,partitions,displaced,pad_nets,nets,factory,deadline=stop-1,history=attempts)
+                    rows,added=_restore_participant_partitions(board,partitions,displaced,pad_nets,nets,factory,deadline=stop-1,history=attempts,
+                        **({'quick_coarse':True} if bypass else {}))
                     created.update(added)
                 # A candidate can improve matrix closure while its first
                 # incumbent restoration pass leaves one or more old pad

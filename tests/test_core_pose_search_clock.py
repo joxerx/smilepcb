@@ -2,6 +2,35 @@ from types import SimpleNamespace as S
 from smilepcb.stm32 import core_pose_geometry as geometry
 
 
+def test_reserve_evaluations_preserves_spatial_order_and_whole_sites():
+    def run(budget, legal):
+        return geometry.balanced_pose_search(
+            (0, 0, 120, 120), dict(origin_nm=[1, 1], rotation_deg=0),
+            coarse_step_nm=10, min_step_nm=5, limit=2,
+            oracle=lambda p, **kw: dict(legal=legal, bank_headroom_nm=10, adverse_departures=0,
+                                        side_space_nm=dict(left=10, right=10, top=10, bottom=10)),
+            max_evaluations=budget,
+            deadline=geometry.time.monotonic() + 10)
+
+    def coarse(result):
+        return [q['pose'] for q in result['samples'] if q['phase'] == 'coarse']
+
+    full = run(800, True)
+    assert full['stats']['coverage_complete']
+    tight = run(680, True)
+    stats = tight['stats']
+    assert stats['coarse_stop_reason'] == 'refinement_reserve'
+    assert not stats['coverage_complete'] and stats['min_step_reached']
+    assert stats['evaluations'] <= 680
+    assert coarse(tight) == coarse(full)[:340]
+    assert all(len({tuple(p['origin_nm']) for p in coarse(tight)[i:i+4]}) == 1
+               for i in range(0, 340, 4))
+    # An empty prefix is not evidence that the whole board is blocked.
+    blocked = run(680, False)
+    assert blocked['stats']['coverage_complete']
+    assert blocked['stats']['stop_reason'] == 'no_legal_samples'
+
+
 def test_slow_coarse_pass_retains_globally_spread_prefix_and_refinement_time(monkeypatch):
     clock=S(now=0.)
     monkeypatch.setattr(geometry,'time',S(monotonic=lambda:clock.now))

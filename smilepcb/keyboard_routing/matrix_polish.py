@@ -6,34 +6,43 @@ object and physical footprint survives. Geometry scores never waive contacts.
 import math,time
 from smilepcb.native_worker import p,snapshot
 from smilepcb.routing_quality import copper_metrics
-from .local_router import LocalRouter,vec,xy
+from .local_router import LocalRouter,vec
 from .completion import pad_partitions
 from .follow_geometry import foreign_chains,offset_path,follow_spans,simplify
 from .polish_geometry import chains,shortcut_candidates,shape_score,octile,valid_shape
 from .parallel_neighbors import ParallelNeighbors
 
 
-def _pad_entry_clear(board,path,face,net):
+def _pad_entry_clear(pads,path,face):
     ends=[p.SHAPE_CIRCLE(vec(q),0) for q in (path[0],path[-1])]
     segments=[p.SHAPE_SEGMENT(vec(a),vec(z),0) for a,z in zip(path,path[1:])]
-    for f in board.GetFootprints():
-        for d in f.Pads():
-            if not d.GetNumber() or d.GetNetname()!=net or not d.IsOnLayer(face):continue
-            shape=d.GetEffectiveShape(face)
-            if any(p.SHAPE.Collide(s,shape,0) for s in segments) and not any(p.SHAPE.Collide(q,shape,0) for q in ends):return False
+    for pad in pads:
+        if not pad.IsOnLayer(face):continue
+        shape=pad.GetEffectiveShape(face)
+        if any(p.SHAPE.Collide(s,shape,0) for s in segments) and not any(p.SHAPE.Collide(q,shape,0) for q in ends):return False
     return True
 
 
-def _joins_clear(board,path,face,net):
-    for a,z in ((path[0],path[1]),(path[-1],path[-2])):
-        ray=(z[0]-a[0],z[1]-a[1])
-        for t in board.GetTracks():
-            if t.GetClass()!='PCB_TRACK' or t.GetNetname()!=net or t.GetLayer()!=face:continue
-            u,v=xy(t.GetStart()),xy(t.GetEnd())
-            if a not in (u,v):continue
-            other=v if u==a else u;d=(other[0]-a[0],other[1]-a[1]);dot=sum(ray[i]*d[i] for i in (0,1))
-            if dot>0:return False
-    return True
+def _fixed_router(board, work, ports, deadline, deferred, tracks):
+    """Only reuse geometry that cannot change during a segment-only pass."""
+    from .interface_launches import current_launches
+
+    widths = {row['width'] for row in work}
+    if len(widths) != 1 or ports or current_launches() or board.Zones() or deferred:
+        return None
+    mutable = {uid for row in work for uid in row['ids']}
+    router = LocalRouter(board, compact=True, track_width_nm=widths.pop(),
+                         deadline=deadline, ignored_copper=mutable)
+    return router, set(tracks) - mutable
+
+
+def _with_live_segments(fixed, items, deadline):
+    base, stable_ids = fixed
+    if not stable_ids <= items.keys():
+        raise ValueError('Fixed copper changed during matrix polish')
+    # Include newly emitted UUIDs and the originals restored by any rollback.
+    return base.with_live_segments((item for uid, item in items.items() if uid not in stable_ids),
+                                   deadline=deadline)
 
 
 def polish_matrix(board,*,protected_ids,eligible_nets,deadline,ports=None,bend_price_nm=2000000,group_strength=.9,deferred_zone_ids=()):
@@ -53,30 +62,40 @@ def polish_matrix(board,*,protected_ids,eligible_nets,deadline,ports=None,bend_p
         if snapshot(board)!=before:raise ValueError('Polish rollback changed source')
     try:
         partitions={frozenset(g) for g in pad_partitions(board,deadline)}
-        from .bundle_polish import extract_chains,retained_contacts_clear
+        from .bundle_polish import extract_chains,retained_contacts_clear,_joins_clear
         from .bundle_geometry import quality_improves,paths_clear
         work_stop=deadline-max(2,min(10,(deadline-started)/4));tick=time.monotonic()
         work=extract_chains(board,eligible_nets=eligible,protected_ids=protected,deadline=work_stop,deferred_zone_ids=deferred_zone_ids,max_points=32,min_length_nm=0)
         report['chain_extraction_s']=time.monotonic()-tick;report['contact_rejections']=0
         global_bends=copper_metrics(before['tracks'])['bends']
         work.sort(key=lambda q:(-(shape_score(q['path'],bend_price_nm)-min(shape_score(p,bend_price_nm) for p in octile(q['path'][0],q['path'][-1]))),q['net'],q['path']))
+        # A fixed-terminal straight line cannot improve without adding a bend.
+        work = [row for row in work if 2 < len(row['path']) <= 32]
+        report['candidate_chains'] = len(work)
+        fixed = _fixed_router(board, work, ports, work_stop, deferred_zone_ids, before['tracks'])
+        pads = {}
+        for footprint in board.GetFootprints():
+            for pad in footprint.Pads():
+                if pad.GetNumber():
+                    pads.setdefault(pad.GetNetname(), []).append(pad)
         for row in work:
             if time.monotonic()>=work_stop:break
             old=row['path'];net=row['net'];face=row['layer'];width=row['width']
-            # A fixed-terminal straight line cannot improve without adding a bend.
-            if len(old)<=2 or len(old)>32:continue
             items={t.m_Uuid.AsString():t for t in board.GetTracks()}
             if not set(row['ids'])<=set(items):raise ValueError('Polish chain inventory changed')
             restore=[]
             for uid in row['ids']:
                 copy=items[uid].Duplicate();copy.SetUuid(p.KIID(uid));restore.append(copy)
-            for uid in row['ids']:board.Delete(items[uid])
-            oracle=LocalRouter(board,compact=True,track_width_nm=width,deadline=min(work_stop,time.monotonic()+2),deferred_zone_ids=deferred_zone_ids)
+            for uid in row['ids']:board.Delete(items.pop(uid))
+            limit = min(work_stop,time.monotonic()+2)
+            oracle = (_with_live_segments(fixed, items, limit) if fixed else
+                      LocalRouter(board,compact=True,track_width_nm=width,deadline=limit,deferred_zone_ids=deferred_zone_ids))
+            same_net = [t for t in items.values() if t.GetNetname()==net]
             policy=None
             if ports:
                 from .port_policy import PortPolicy
                 policy=PortPolicy(board,ports,track_width_nm=width)
-            live=[dict(start=xy(t.GetStart()),end=xy(t.GetEnd()),net=t.GetNetname(),layer=t.GetLayer(),width=t.GetWidth()) for t in board.GetTracks() if t.GetClass()=='PCB_TRACK']
+            live=oracle.indexed_segments()
             index=ParallelNeighbors(live,eligible_nets=eligible,min_edge_gap=max(oracle.minimum_clearance,173000))
             def score(path):
                 length=sum(math.dist(a,z) for a,z in zip(path,path[1:]));coverage=sum(index.coverage(a,z,face,net,width) for a,z in zip(path,path[1:]))
@@ -101,11 +120,15 @@ def polish_matrix(board,*,protected_ids,eligible_nets,deadline,ports=None,bend_p
                 if not quality_improves([old],[q],best,value):continue
                 if not paths_clear([q],[width],oracle.minimum_clearance):continue
                 if sum(math.dist(a,z) for a,z in zip(q,q[1:]))>old_length*1.05+1:continue
-                if not _joins_clear(board,q,face,net) or not _pad_entry_clear(board,q,face,net):continue
-                if not retained_contacts_clear(board,q,face,net,width,ignored_ids=row['ids'],oracle=oracle):continue
+                if not _joins_clear(board,q,face,net,(),items=same_net,incumbent=old) or not _pad_entry_clear(pads.get(net,()),q,face):continue
+                if not retained_contacts_clear(board,q,face,net,width,ignored_ids=row['ids'],oracle=oracle,track_items=items):continue
                 if policy and any(not policy.accepts_segment(a,z,face,net) for a,z in zip(q,q[1:])):continue
                 if not all(oracle.clear(p.SHAPE_SEGMENT(vec(a),vec(z),width),face,net) for a,z in zip(q,q[1:])):continue
                 selected=list(q);best=value;break
+            # A slow last probe must not send an expired router into add_path
+            # and roll back all earlier verified improvements.
+            if oracle.expired():
+                selected=old
             adopted=selected!=old;rejection=None
             if adopted:
                 oracle.add_path(selected,face,net)

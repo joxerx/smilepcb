@@ -36,6 +36,16 @@ def main():
     build.add_argument('--matrix-style', choices=('standard', 'ordered'), default='standard',
                        help='Prefer consistent stagger, pad-aligned rows and lateral column bundles')
     build.add_argument('--coherent-via-banks',action='store_true',help='Prefer grouped vias and try verified lateral bundles on ordered matrices')
+    build.add_argument('--fast-finish', action='store_true',
+                       help='Experimentally overlap cleanup on a copy with intermediate checks and batch the final polish')
+    build.add_argument('--field-first', action='store_true',
+                       help='Preview field copper before choosing the STM32 face and rotation. Requires ordered matrix and component corridors.')
+    build.add_argument('--retain-field', action='store_true',
+                       help='Reuse compatible field copper after placement. Implies --field-first.')
+    build.add_argument('--trial-fill', action='store_true',
+                       help='Try the ground fill on a copy before repairing a final RGB supply gap.')
+    build.add_argument('--search-lookahead', action='store_true',
+                       help='Probe MCU escapes, limit matrix feeders by expansions and skip stalled poses. Implies --field-first.')
     build.add_argument('--process-profile',default='fr4-2l-1oz-0p5-0p2',choices=('legacy-0p6-0p3','fr4-2l-1oz-0p5-0p2'))
     build.add_argument('--routing-quality',default='turns',choices=('legacy','turns'))
     build.add_argument('--completion-budget-s',type=int,default=3600)
@@ -61,7 +71,8 @@ def main():
             result = generate_keyboard(args.kle,args.config,args.tools,args.output,
                 controller_source=args.controller_source,process_profile=args.process_profile,
                 usb_max_length_nm=args.usb_max_length_nm,component_corridors=args.component_corridors,
-                matrix_style=args.matrix_style,rgb=args.rgb,
+                matrix_style=args.matrix_style,rgb=args.rgb,fast_finish=args.fast_finish,field_first=args.field_first,retain_field=args.retain_field,
+                trial_fill=args.trial_fill,search_lookahead=args.search_lookahead,
                 routing_quality=args.routing_quality,completion_budget_s=args.completion_budget_s,
                 placement_attempts=args.placement_attempts,placement_budget_s=args.placement_budget_s,coherent_via_banks=args.coherent_via_banks,unified_controller_plan=args.unified_controller_plan)
         except (ValueError,OSError,RuntimeError) as error:

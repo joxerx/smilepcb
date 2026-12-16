@@ -110,12 +110,19 @@ def prepare_controller_local(board,cfg,*,deadline):
                 router.heuristic_weight=4
                 router.via_cost_nm=1000000
                 router.layer_change_heuristic_nm=0
+                if selected==leads:
+                    # The first local signals already determine which banks
+                    # can escape. Use the same lattice allowance as feeders,
+                    # still subject to the earlier stage and proof deadlines.
+                    from .feeder_budget import configure
+                    configure(router,step)
             required=set().union(*(targets[n] for n in selected))
             count=route_components(board,router,selected,required_pad_ids=required)
             result['connections']+=count
             result['graph']=getattr(router,'graph_diagnostic',{})
             if selected==leads:
-                result['early_signals']=dict(nets=sorted(selected),grid_nm=step,connections=count,elapsed_s=time.monotonic()-start)
+                result['early_signals']=dict(nets=sorted(selected),grid_nm=step,connections=count,
+                                             elapsed_s=time.monotonic()-start,graph=result['graph'])
         closure=capture_local_closures(board,cfg,deadline=stop)
         after=snapshot(board)
         if before['footprints']!=after['footprints'] or any(after['tracks'].get(u)!=v for u,v in before['tracks'].items()):

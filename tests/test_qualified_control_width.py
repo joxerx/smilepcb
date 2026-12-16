@@ -6,6 +6,7 @@ import pytest
 from smilepcb.usb_policy import configured_usb_max_length_nm
 from smilepcb.keyboard_routing.generated_provenance import tracked_worker
 from smilepcb.keyboard_phases import ordered_nets
+from smilepcb.stm32.route import route_signal_phases
 from smilepcb.keyboard_process import project_settings,COMPACT_VIAS,LEGACY_VIAS
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -32,6 +33,7 @@ def test_control_request_uses_project_qualified_width(monkeypatch,tmp_path,profi
     env={'configured_usb_max_length_nm':configured_usb_max_length_nm,'__name__':'smilepcb.stm32._width_host','__package__':'smilepcb.stm32','Path':Path,'json':json,'math':math,'shutil':shutil,'sys':sys,'time':time,'subprocess':subprocess,
          'quality_from_args':lambda a:'turns','load_tools':lambda p:{},'workspace':lambda:tmp_path,'file_hashes':lambda p:{},
          'configure_kicad':lambda *a:None,'ordered_nets':ordered_nets,'write_manifest':lambda *a,**k:None,'PROFILE':'dsn-process-v2','__file__':str(path),'tracked_worker':tracked_worker}
+    env['route_signal_phases']=route_signal_phases
     exec(compile(ast.Module(body=[node],type_ignores=[]),str(path),'exec'),env)
     if expected is None:
         with pytest.raises(ValueError,match='positive finite project track minimum'):env['main']()

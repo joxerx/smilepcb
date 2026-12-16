@@ -13,43 +13,46 @@ MX hot-swap switches and optional SK6812MINI-E per-key RGB.
 
 [![Explore the routing replay with both copper layers visible](docs/images/routing-replay.png)](https://joxerx.github.io/smilepcb/?play=1)
 
-Step through a KLE layout and five saved PCB states from each 1.2.0 build.
+Step through a KLE layout and four saved PCB states from each 1.3.0 build.
 Switch layers, isolate a trace group or zoom in on the STM32. The animation
 reveals changes between saved states. It runs in your browser without
 installing KiCad or starting a new build.
 
-**Try this** · Open the [Compact68 controller before the last pass](https://joxerx.github.io/smilepcb/?stage=4&layer=B&view=mcu).
-Toggle **Cleanup** and **Fanout** to see how six column traces leave the
-right side together. Colors identify signal groups. Use **F.Cu** for
-the front layer or **B.Cu** for the back.
+**Try this** · [Zoom in on the Compact68 controller](https://joxerx.github.io/smilepcb/?stage=3&layer=B&view=mcu).
+Toggle **RGB** and **Fanout** to inspect the column traces on the right.
+Both layers use front coordinates. Colors identify signal groups.
 
 The **ordered matrix** profile groups adjacent STM32 column pins into parallel
-lanes. Version 1.2.0 aligns compatible turns at a common pitch and checks
-for redundant connections and tight returns on a separate board copy.
+lanes. In 1.3.0 you can route the key field before choosing the controller
+position and reuse connections that clear the final components.
+The [example command](#build-from-kle) enables these options.
 The standard profile remains the default. See the [routing guide](docs/reference-style-routing.md).
 
-[Compare the STM32 bundles side by side](docs/qualification/1.2.0-bundles.png)
+[Compare the STM32 bundles side by side](docs/qualification/1.3.0-bundles.png)
 
 ### Two builds from KLE
 
-The [qualification report](docs/qualification/1.2.0.json) records the exact
-options and the two tested inputs. Each produced a two-layer board and a
-clean QMK build. Both passed independent KiCad checks with zero ERC findings,
-DRC findings, open connections, warnings and schematic mismatches under the
+The [qualification report](docs/qualification/1.3.0.json) records the inputs,
+options and full build times through QMK. Both two-layer projects passed
+independent KiCad checks with zero ERC findings, DRC findings, open connections,
+warnings and schematic mismatches under the
 [documented rule scope](docs/workflows/stm32.md#rule-scope).
 
-| Layout | Full build | Peak RSS | Vias | Grouped length | Copper views |
-| --- | ---: | ---: | ---: | ---: | --- |
-| ANSI61 RGB | 14:31 | 1381 MiB | 388 | 55.0% | [Both layers](docs/qualification/1.2.0-ansi61.png) · [STM32](docs/qualification/1.2.0-ansi61-stm32.png) |
-| Compact68 RGB | 14:22 | 897 MiB | 430 | 53.6% | [Both layers](docs/qualification/1.2.0-compact68.png) · [STM32](docs/qualification/1.2.0-compact68-stm32.png) |
+| Layout | 1.2.0 | 1.3.0 | Peak RSS (1.3.0) | Vias | Grouped length | Copper |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| ANSI61 RGB | 14:31 | **5:19** | 1604 MiB | 394 | 55.3% | [Layers](docs/qualification/1.3.0-ansi61.png) · [STM32](docs/qualification/1.3.0-ansi61-stm32.png) |
+| Compact68 RGB | 14:22 | **5:09** | 1632 MiB | 431 | 53.6% | [Layers](docs/qualification/1.3.0-compact68.png) · [STM32](docs/qualification/1.3.0-compact68-stm32.png) |
 
-Grouped length is the share of matrix traces within 30 mm of their STM32
-pads along the copper that run together in groups of at least three. It
-counts all four sides and both layers. The report lists pitch and overlap
-thresholds. Each example ran once from KLE with up to two concurrent builds.
+Each time comes from one run. The 1.2.0 runs allowed two concurrent builds.
+The 1.3.0 runs used the new CLI options and ran one at a time. Peak memory
+rose from 1381 to 1604 MiB on ANSI61 and from 897 to 1632 MiB on Compact68.
 The process-tree RSS samples can miss peaks shorter than one second.
-Time limits may change which placement finishes first. Hardware operation
-has not been verified.
+Time limits may change which placement finishes first.
+
+Grouped length counts matrix traces within 30 mm of their STM32 pads along
+the copper that run together in groups of at least three. It covers both
+layers and all four sides. The report lists pitch and overlap thresholds.
+Hardware operation has not been verified.
 
 ## Install
 
@@ -74,7 +77,7 @@ unrotated rectangular MX keys in the [supported sizes](docs/workflows/stm32.md#i
 The build still needs explicit tool paths, the pinned public donor directory
 and a new output directory.
 
-**In 1.2.0**, omit `--config` to infer one US QMK layer
+Omit `--config` to infer one US QMK layer
 from the legends. Add `--rgb` for per-key lighting. Preview the assignments
 without KiCad or QMK before starting a build.
 
@@ -87,7 +90,7 @@ Pass the edited file with `--config`, or replace `--config ./keyboard.json`
 with `--rgb` in the command below to use the inferred keymap directly.
 Version 1.1.0 requires the explicit file.
 
-Run the ordered profile used for qualification with the following options.
+Run the 1.3.0 ordered profile used for qualification with the following options.
 
 ```sh
 smilepcb build --kle ./layout.kle.json --config ./keyboard.json \
@@ -97,7 +100,8 @@ smilepcb build --kle ./layout.kle.json --config ./keyboard.json \
   --unified-controller-plan --component-corridors \
   --placement-attempts 4 --placement-budget-s 600 \
   --completion-budget-s 600 --routing-quality legacy \
-  --process-profile fr4-2l-1oz-0p5-0p2 --usb-max-length-mm none
+  --process-profile fr4-2l-1oz-0p5-0p2 --usb-max-length-mm none \
+  --field-first --retain-field --search-lookahead --trial-fill --fast-finish
 ```
 
 `none` disables only the geometric USB length cap. It preserves clearance,
@@ -109,7 +113,10 @@ setting is independent of the ordered geometry. Standard mode uses
 
 The package includes ANSI61, Compact68 and ST40-derived inputs. Follow
 [the input example](docs/workflows/stm32.md#inputs-and-run) to copy the files.
-Dense 40% and ANSI104 RGB layouts are outside this packaged example report.
+The ST40-derived 4x12 example is an input fixture. With RGB off, both
+1.2.0 and 1.3.0 exhausted four placement attempts without finding room for
+the controller in the tested configuration. Dense 40% hot-swap RGB builds
+remain outside this qualification.
 
 ## Outputs and acceptance
 

@@ -20,3 +20,11 @@ def test_expired_polish_keeps_the_original_feasible_incumbent(report):
 
 def test_redundant_pad_contact_tail_is_retired_only_with_native_partition_proof(report):
  r=report['contact'];assert r['report']['contacts']['removed_ids'] and r['report']['contacts']['all_pad_partitions_exact'] and r['fixed_exact'],r
+
+
+def test_segment_index_matches_fresh_scene_through_replacement_and_rollback(report):
+    assert report['matched_fresh_after_rollback']
+
+
+def test_shortcuts_do_not_introduce_square_corners_at_fixed_ends(report):
+    assert report['checked_boundary_turns']

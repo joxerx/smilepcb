@@ -166,6 +166,27 @@ def test_early_phase_keeps_existing_deadline_and_rolls_back_unproved_copper(monk
         assert all(board.state['tracks'][u]==shape for u,shape in before['tracks'].items())
 
 
+@pytest.mark.parametrize('enabled',[False,True])
+def test_early_signal_budget_preserves_outer_deadline_and_graph(monkeypatch,enabled):
+    from smilepcb.keyboard_routing import controller_local as api,feeder_budget
+    board,cfg,_,_=closed_scene(monkeypatch)
+    monkeypatch.setattr(api,'time',SimpleNamespace(monotonic=lambda:100.))
+    monkeypatch.setattr(api,'_launch_signals',lambda c,n:{'control'})
+    board.GetDesignSettings=lambda:SimpleNamespace(m_TrackMinWidth=150000)
+    monkeypatch.setitem(sys.modules,'smilepcb.keyboard_routing.local_router',
+                        SimpleNamespace(LocalRouter=lambda b,**kw:SimpleNamespace(**kw)))
+    def join(b,router,nets,**kw):
+        assert router.deadline==124
+        assert getattr(router,'connection_expansions',None)==(32768 if enabled else None)
+        router.graph_diagnostic={'attempts':[{'net':'control'}]}
+        return 1
+    monkeypatch.setattr(sys.modules['smilepcb.keyboard_routing.native_graph'],'route_components',join,raising=False)
+    with generation_profile('dsn-process-v2'),feeder_budget.planning(enabled):
+        result=api.prepare_controller_local(board,cfg,deadline=130)
+    assert result['accepted']
+    assert result['early_signals']['graph']['attempts']==[{'net':'control'}]
+
+
 def test_matrix_and_plane_pad_groups_are_not_early_local_targets(monkeypatch):
     board,cfg,_,_=closed_scene(monkeypatch)
     from smilepcb.keyboard_routing.controller_local import local_targets

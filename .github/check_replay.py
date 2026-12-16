@@ -1,11 +1,11 @@
-"""Cross-check the static replay against the two published 1.2.0 builds."""
+"""Cross-check the static replay against the two published 1.3.0 builds."""
 
 import json
 from pathlib import Path
 
 
 site = Path("demo")
-report = json.loads(Path("docs/qualification/1.2.0.json").read_text())
+report = json.loads(Path("docs/qualification/1.3.0.json").read_text())
 inputs = Path("smilepcb/stm32/inputs")
 boards = {"ansi61", "compact68"}
 assets = {"index.html", "smile.svg", "style.css", "board.js", "replay.js"}
@@ -37,10 +37,10 @@ for name in boards:
     assert len(data["keys"]) == run["switches"] == run["leds"]
     assert data["keys"] == list(layout(name))
     saves = data["snapshots"]
-    assert len(saves) == 5
+    assert len(saves) == len({s["sha256"] for s in saves}) == 4
     assert saves[-1]["sha256"] == run["board_sha256"]
     assert saves[-1]["vias"] == run["vias"]
-    assert all(0 < batch[0] < 32 for batch in data["traces"] + data["vias"])
+    assert all(0 < batch[0] < 16 for batch in data["traces"] + data["vias"])
     assert {t[1] for t in data["traces"]} == {"F", "B"}
     for index, saved in enumerate(saves):
         mask = 1 << index

@@ -73,6 +73,29 @@ def scenario(monkeypatch,decision,*,source_count=1,field_count=3,live=True,escap
 def failed(row,index):return False,'frontier_exhausted',.1
 
 
+def test_coarse_deferral_uses_live_islands_and_needs_a_fine_pass(monkeypatch):
+    def decision(row,index):
+        return (True,'connected',.1) if index==1 else failed(row,index)
+    case=scenario(monkeypatch,decision,separate_field=True)
+    with pytest.raises(ValueError,match='finer unconstrained'):
+        case.run(defer_failed_pairs=True)
+    assert case.run((125000,),defer_failed_pairs=True)==1
+    assert len(case.calls)==2
+    assert case.router.graph_diagnostic['deferred_component_pairs']==1
+    ordinary=scenario(monkeypatch,decision,separate_field=True)
+    assert ordinary.run((125000,))==1
+    assert len(ordinary.calls)==3
+
+
+def test_coarse_deferral_reopens_pair_when_an_island_grows(monkeypatch):
+    def decision(row,index):
+        return (True,'connected',.1) if index==2 else failed(row,index)
+    case=scenario(monkeypatch,decision,separate_field=True)
+    assert case.run((125000,),defer_failed_pairs=True)==1
+    assert len(case.calls)==3
+    assert case.router.graph_diagnostic['deferred_component_pairs']==0
+
+
 def test_unescaped_physical_interface_takes_direction_priority_even_with_more_contacts(monkeypatch):
     case=scenario(monkeypatch,failed,source_count=3,field_count=1)
     case.run();assert case.calls[0]['from_source'],case.calls

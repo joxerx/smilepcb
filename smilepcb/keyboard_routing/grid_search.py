@@ -92,18 +92,34 @@ def _search(router,starts,targets,net,*,boundary=None):
             raise ValueError('Grid origin must contain two integer native coordinates')
         origin=tuple(declared_origin)
     def pos(state):return (state[0]*step+origin[0],state[1]*step+origin[1])
+    # Keep target iteration stable, including repeated contact points.
+    # Only goals within two steps can generate a direct completion.
+    nearby={}
+    for point,face in targets:
+        key=(point[0]//(2*step),point[1]//(2*step),face)
+        for dx in (-1,0,1):
+            for dy in (-1,0,1):
+                nearby.setdefault((key[0]+dx,key[1]+dy,face),[]).append(point)
     heuristic_cache={}
     def heuristic(state):
         key=state[:3]
         if key not in heuristic_cache:
             if boundary is None:
-                heuristic_cache[key]=min(distance(pos(state),b)+(0 if state[2]==layer else layer_estimate) for b,layer in targets)
+                point=pos(state)
+                heuristic_cache[key]=min(distance(point,b)+(0 if state[2]==layer else layer_estimate) for b,layer in targets)
             else:
                 x,y=pos(state);left,top,right,bottom=boundary[0];cap=router.track_width//2+1
                 heuristic_cache[key]=max(0,min(x-left+cap,right-x+cap,y-top+cap,bottom-y+cap))
         return heuristic_cache[key]
     policy=getattr(router,'path_policy',None)
     octile_only=uses_exchange_geometry(getattr(router,'generation',None)) or policy is not None
+    track_width=getattr(router,'track_width',p.FromMM(.2))
+    integrated_ports=getattr(router,'clear_checks_grid_ports',False)
+    def clear_segment(a,b,layer):
+        ports=None if integrated_ports else getattr(router,'port_policy',None)
+        if ports is not None and not ports.accepts_segment(a,b,layer,net,getattr(router,'track_width',150000)):
+            return False
+        return router.clear(p.SHAPE_SEGMENT(vec(a),vec(b),track_width),layer,net)
     def edge_path(x,y,layer):
         key=(x,y,layer)
         if key not in edge_cache:
@@ -120,16 +136,15 @@ def _search(router,starts,targets,net,*,boundary=None):
                                 [x,(y[0]-sx*m,y[1]-sy*m),y],
                                 [x,(x[0],y[1]),y],[x,(y[0],x[1]),y]]
                 edge_cache[key]=None
-                for path in sorted(candidates,key=lambda pts:path_cost(pts,profile=quality)):
+                if len(candidates)>1:
+                    candidates.sort(key=lambda pts:path_cost(pts,profile=quality))
+                for path in candidates:
                     if time.monotonic()>=stop:break
                     if boundary is not None and path[0]!=path[-1]:
                         from .bank_geometry import clean_port_path
                         if clean_port_path(path) is None:continue
                     if policy is not None and not policy.accepts_path(path):continue
-                    ports=getattr(router,'port_policy',None)
-                    if ports is not None and any(not ports.accepts_segment(a,b,layer,net,getattr(router,'track_width',150000)) for a,b in zip(path,path[1:])):continue
-                    if all(router.clear(p.SHAPE_SEGMENT(vec(a),vec(b),getattr(router,'track_width',p.FromMM(.2))),layer,net)
-                           for a,b in zip(path,path[1:])):
+                    if all(clear_segment(a,b,layer) for a,b in zip(path,path[1:])):
                         edge_cache[key]=path;break
         return edge_cache[key]
     def clear_edge(x,y,layer):return edge_path(x,y,layer) is not None
@@ -237,6 +252,11 @@ def _search(router,starts,targets,net,*,boundary=None):
         for state in access_states(a,layer):
             enqueue(state_with_heading(state,arrival_heading(a,pos(state),layer)),
                     edge_cost(a,pos(state),layer),None,(),a)
+    # The grid moves are always single octile segments. Cost and heading
+    # depend only on the offset. Off-grid access leads still use path_cost.
+    strides=sorted({1,min(4,max(1,2000000//step)),min(16,max(1,2000000//step))},reverse=True)
+    moves=[(dx*s,dy*s,(dx,dy),math.hypot(dx*s*step,dy*s*step))
+           for s in strides for dx,dy in ((1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1))]
     end=None;expanded=0;b=None;rejected_completions=0
     while queue and expanded<limit and time.monotonic()<stop:
         _,identity,cost=heapq.heappop(queue)
@@ -273,25 +293,25 @@ def _search(router,starts,targets,net,*,boundary=None):
             done=next(count);completions[done]=(identity,target,cost)
             heapq.heappush(queue,(cost+entry,done,cost+entry))
         for target,entry in goals.get(state[:3],[]):complete(target,entry)
-        for target,target_layer in targets:
-            if layer==target_layer and distance(here,target)<=step*2 and clear_edge(here,target,layer):
+        for target in nearby.get((here[0]//(2*step),here[1]//(2*step),layer),()):
+            if distance(here,target)<=step*2 and clear_edge(here,target,layer):
                 complete(target,edge_cost(here,target,layer))
         options=[]
         # Fine terminal access must not require thousands of empty-cell
         # expansions across a full keyboard. Extra strides remain exact
         # native-checked segments; the unit steps retain narrow detours.
-        strides=sorted({1,min(4,max(1,2000000//step)),min(16,max(1,2000000//step))},reverse=True)
-        for stride in strides:
-            for dx,dy in ((1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)):
-                nxt=(state[0]+dx*stride,state[1]+dy*stride,layer);point=pos(nxt)
-                direction=heading(here,point)
-                if boundary is not None and incoming is not None:
-                    dot=sum(a*b for a,b in zip(incoming,direction))
-                    if dot<=0 or 2*dot*dot<sum(v*v for v in incoming)*sum(v*v for v in direction):continue
-                if clear_edge(here,point,layer):
-                    if not joins_policy(edge_path(here,point,layer)):continue
-                    options.append((state_with_heading(nxt,direction),
-                                    edge_cost(here,point,layer,incoming),history))
+        for dx,dy,direction,length in moves:
+            if boundary is not None and incoming is not None:
+                dot=sum(a*b for a,b in zip(incoming,direction))
+                if dot<=0 or 2*dot*dot<sum(v*v for v in incoming)*sum(v*v for v in direction):continue
+            nxt=(state[0]+dx,state[1]+dy,layer);point=pos(nxt)
+            path=edge_path(here,point,layer)
+            if path is None or not joins_policy(path):continue
+            if incoming is not None and direction!=incoming:
+                length+=quality.bend_penalty_nm
+            if avoidance is not None:
+                length+=penalty(here,point,layer)
+            options.append((state_with_heading(nxt,direction),length,history))
         if here not in via_cache:
             ports=getattr(router,'port_policy',None)
             via_cache[here]=(ports is None or ports.accepts_via(here,net,router.via_width)) and router.via_clear(here,net)

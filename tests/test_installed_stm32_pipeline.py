@@ -67,7 +67,7 @@ def fake_pipeline(tmp_path,monkeypatch,*,complete=True):
         (project/'keyboard.kicad_pcb').write_text('native fixture boundary')
         return {'status':'placed','core_face':'B.Cu','core_pose':{'origin_nm':[0,0],'rotation_deg':0},'elapsed_s':0.1,'generation_profile':request.get('generation_profile','native')}
     monkeypatch.setattr(generate,'worker',worker)
-    def stage(name,command,timeout,*,out,env,history,started):
+    def stage(name,command,timeout,*,out,env,history,started,on_wait=None):
         calls.append((name,command,timeout,env))
         if name=='extract':(out/'extracted').mkdir();(out/'extracted/core.kicad_pcb').write_text('(kicad_pcb (version 20260206) (layers (0 "F.Cu" signal) (2 "B.Cu" signal)))')
         if name=='normalize':(out/'normalized').mkdir();(out/'normalized/core.kicad_pcb').write_text('normalized')
@@ -96,6 +96,33 @@ def test_installed_pipeline_reaches_collectors_before_compose_and_keeps_explicit
     assert (out/'inputs/layout.kle.json').read_bytes()==kle.read_bytes()
     assert not (tmp_path/'.lab').exists()
     assert donor_bytes(source)==b'test stage input'
+
+
+def test_field_first_retries_exclude_poses_on_the_actual_face(tmp_path, monkeypatch):
+    kle, config, source, _ = fake_pipeline(tmp_path, monkeypatch)
+    original = generate.worker
+    seen = []
+
+    def worker(script, request, *args, **kwargs):
+        result = original(script, request, *args, **kwargs)
+        if Path(script).name == 'place.py':
+            side = request['mirror_core']
+            seen.append((side, request.get('field_first', False), list(request['excluded_core_poses'])))
+            if len(seen) == 1:
+                side = not side
+            result.update(core_face='F.Cu' if side else 'B.Cu',
+                          core_pose=dict(origin_nm=[len(seen), 0], rotation_deg=0),
+                          status='rejected' if len(seen) < 3 else 'placed')
+        return result
+
+    monkeypatch.setattr(generate, 'worker', worker)
+    generate.generate_keyboard(kle, config, tmp_path/'tools.json', tmp_path/'field',
+                               controller_source=source, unified_controller_plan=True,
+                               component_corridors=True, matrix_style='ordered',
+                               field_first=True, placement_attempts=3)
+    preferred = seen[0][0]
+    assert seen == [(preferred, True, []), (preferred, False, []),
+                    (not preferred, False, [[1, 0, 0]])]
 
 
 def test_explicit_placement_budget_changes_only_staged_worker_allowance(tmp_path,monkeypatch):
@@ -292,7 +319,8 @@ def test_controller_preparation_seed_is_paired_before_native_worker_entry(tmp_pa
     assert len(seen)==1 and donor_bytes(source)==b'test stage input'
 
 
-def test_build_from_kle_only_stages_replayable_config(tmp_path, monkeypatch):
+@pytest.mark.parametrize("fast_finish", [False, True])
+def test_build_from_kle_only_stages_replayable_config(tmp_path, monkeypatch, fast_finish):
     from smilepcb import cli
     from smilepcb.keyboard_layout import parse_layout
 
@@ -302,9 +330,12 @@ def test_build_from_kle_only_stages_replayable_config(tmp_path, monkeypatch):
     out = tmp_path / 'auto'
     argv = ['smilepcb', 'build', '--kle', str(kle), '--rgb', '--tools', str(tmp_path/'tools.json'),
             '--controller-source', str(source), '--output', str(out), '--matrix-style', 'ordered']
+    if fast_finish:
+        argv.append('--fast-finish')
     monkeypatch.setattr(sys, 'argv', argv)
     cli.main()
     assert [c[0] for c in calls] == ['extract', 'prepare-controller', 'placement', 'schematic', 'route', 'complete']
+    assert ('--fast-finish' in calls[-1][1]) is fast_finish
     staged = out / 'inputs/keyboard.json'
     resolved = json.loads(staged.read_bytes())
     assert resolved['keycodes'] == expected['keycodes']

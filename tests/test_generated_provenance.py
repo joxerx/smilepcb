@@ -23,6 +23,25 @@ def setup_board(tmp_path):
     gp.record_creation(board,before,creator='controlled-placement',imported_ids=[U])
     return board
 
+
+def test_inventory_reuse_checks_bytes_and_isolates_nested_bindings(tmp_path):
+    import os
+    board=tmp_path/'keyboard.kicad_pcb'
+    write_board(board,[U])
+    stat=board.stat()
+    before=gp.inventory(board)
+    before[U]['shape'].clear()
+    hits=gp._last_inventory.cache_info().hits
+    actual=gp.inventory(board)
+    assert actual[U]['shape'] and gp._last_inventory.cache_info().hits==hits+1
+    write_board(board,[U],moved=[U])
+    os.utime(board,ns=(stat.st_atime_ns,stat.st_mtime_ns))
+    assert board.stat().st_size==stat.st_size and gp.inventory(board)!=actual
+    link=tmp_path/'alias.kicad_pcb'
+    link.symlink_to(board)
+    with pytest.raises(ValueError):
+        gp.inventory(link)
+
 def test_creation_delta_records_only_new_copper_and_preserves_import_class(tmp_path):
     board=setup_board(tmp_path)
     assert gp.generated_ids(board)==[G]

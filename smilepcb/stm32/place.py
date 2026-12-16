@@ -155,9 +155,10 @@ def clear(objects,*,led_mounts=None):
   if isinstance(obj,p.FOOTPRINT):
    ink_gap=max(0,rules.m_SilkClearance)+1
    for shape,layer in silkscreen_shapes(obj):
+    ink_box=bbox(shape)
     for other,b,kind,name,source_owner in nearby(shape,layer,ink_gap):
      if owner is not None and source_owner==owner:continue
-     if kind=='ink' and box_overlap(bbox(shape),b,ink_gap) and p.SHAPE.Collide(shape,other,ink_gap):return False
+     if kind=='ink' and box_overlap(ink_box,b,ink_gap) and p.SHAPE.Collide(shape,other,ink_gap):return False
    for layer in (p.F_Cu,p.B_Cu):
     shape=obj.GetCourtyard(layer)
     if not shape.OutlineCount():continue
@@ -187,12 +188,13 @@ def clear(objects,*,led_mounts=None):
     if not item.IsOnLayer(layer):continue
     shape=item.GetEffectiveShape(layer)
     if not inside(shape):return False
+    shape_box=bbox(shape);item_net=item.GetNetname()
     for other,b,kind,name,source_owner in nearby(shape,layer,251000):
      if owner is not None and source_owner==owner:continue
      if kind=='via_hole' and not (isinstance(item,p.PAD) and item.GetAttribute()==p.PAD_ATTRIB_SMD):continue
      gap=251000 if kind=='hole' else 201000 if kind=='edge' else 100000 if kind=='via_hole' else 151000
-     if kind=='body' or name==item.GetNetname() and kind not in ('hole','via_hole'):continue
-     if box_overlap(bbox(shape),b,gap) and p.SHAPE.Collide(shape,other,gap):return False
+     if kind=='body' or name==item_net and kind not in ('hole','via_hole'):continue
+     if box_overlap(shape_box,b,gap) and p.SHAPE.Collide(shape,other,gap):return False
    if isinstance(item,p.PCB_VIA):
     hole=item.GetEffectiveHoleShape()
     for layer in (p.F_Cu,p.B_Cu):
@@ -221,15 +223,14 @@ def pack(objects,preferred,excluded=(),angles=(0,90,180,270)):
   boxes=[bbox(f.GetCourtyard(layer)) for layer in (p.F_Cu,p.B_Cu) if f.GetCourtyard(layer).OutlineCount()]
   return max(((b[2]-b[0])*(b[3]-b[1]) for b in boxes),default=0)
  bodies.sort(key=area,reverse=True)
- candidates=[(abs(x-preferred[0])+abs(y-preferred[1]),x,y) for y in range(0,height+1,500000) for x in range(0,width+1,500000)]
- candidates.sort()
- for start in range(0,len(candidates),1024):
+ from smilepcb.stm32.core_pose_geometry import packing_batches
+ for candidates in packing_batches(width,height,preferred):
   for angle in angles:
    if current_angle!=angle:
     move(bodies,(-current[0],-current[1]));move(copper,(-copper_current[0],-copper_current[1]));current=(0,0);copper_current=(0,0)
     for obj in objects:obj.Rotate(vector(0,0),p.EDA_ANGLE(angle-current_angle,p.DEGREES_T))
     current_angle=angle
-   for _,x,y in candidates[start:start+1024]:
+   for _,x,y in candidates:
     if time.monotonic()>=stop:return None,{'trials':trials,'trials_by_rotation':by_angle,'failure':'placement budget exhausted'}
     if (x,y,angle) in excluded:continue
     move(bodies,(x-current[0],y-current[1]));current=(x,y);trials+=1;by_angle[angle]+=1
@@ -238,6 +239,17 @@ def pack(objects,preferred,excluded=(),angles=(0,90,180,270)):
     if clear(copper):return {'origin_nm':[x,y],'rotation_deg':angle},{'trials':trials,'trials_by_rotation':by_angle}
  return None,{'trials':trials,'trials_by_rotation':by_angle,'failure':'no pose found on the 0.5 mm cardinal search'}
 
+draft=preview=retained=None
+if request.get('field_first'):
+ from smilepcb.stm32.field_first import route_draft,retained_draft
+ if request.get('retain_field'):
+  draft,preview,retained=retained_draft(board,cfg,p,min(time.monotonic()+80,stop-80),creation.name,project)
+ else:
+  draft,preview=route_draft(board,cfg,p,min(time.monotonic()+80,stop-80),creation.name)
+ if draft is not None:
+  draft.lookahead=bool(request.get('search_lookahead'))
+  (project.parent/'field-first.json').write_text(json.dumps(sorted(t for ts in draft.by_face.values() for t in ts)))
+ stop=min(placement_stop,stop+preview['elapsed_s'])
 source=p.LoadBoard(request['core']);module_import=None;import_identity_map=[]
 mcu_part=next(part for part in cfg['parts'] if part['ref']=='U_MCU')
 if request.get('core_module') is not None:
@@ -296,7 +308,21 @@ elif request.get('component_corridors',False):
  from smilepcb.stm32.core_pose_native import balance_packed_core,_available_halo_radius
  baseline={'origin_nm':[width//2,height//2],'rotation_deg':0}
  move(core,baseline['origin_nm'])
- pose,search=balance_packed_core(board,cfg,core,baseline,deadline=min(stop-40,time.monotonic()+65),legal=clear,excluded=request.get('excluded_core_poses',()),allowed_rotations=(rotation,) if rotation is not None else (0,90,180,270),grid_phase=request.get('core_grid_phase',0),grid_resume=request.get('core_grid_resume'))
+ def search_face(field):
+  return balance_packed_core(board,cfg,core,baseline,deadline=min(stop-40,time.monotonic()+65),
+   legal=clear,excluded=request.get('excluded_core_poses',()),field_draft=field,
+   allowed_rotations=(rotation,) if rotation is not None else (0,90,180,270),
+   grid_phase=request.get('core_grid_phase',0),grid_resume=request.get('core_grid_resume'))
+ pose,search=search_face(draft)
+ if draft is not None:
+  from smilepcb.stm32.field_first import choose_face
+  tick=time.monotonic()
+  pose,search,flipped=choose_face(board,core,baseline,(pose,search),draft,search_face,stop-40)
+  if flipped:request['mirror_core']=not request.get('mirror_core')
+  elapsed=time.monotonic()-tick
+  stop=min(placement_stop,stop+elapsed)
+  preview.update(options=draft.options,flipped=flipped,comparison_s=elapsed)
+ if preview is not None:search['field_first']=preview
  if pose is not None:
   request['_core_bank_halo']=True
   request['_core_envelope_radius_nm']=_available_halo_radius({'diagnostics':search['selected_metrics']})
@@ -525,7 +551,11 @@ if pose:
       p.SaveBoard(str(project/'rejected-placement.kicad_pcb'),board)
       result.update(status='access-rejected',rejection_reason='usb-placement',elapsed_s=time.monotonic()-started)
       print(json.dumps(result));raise SystemExit(0)
-    cfg,result['ordered_controller']=prepare_ordered_controller(board,cfg,deadline=stop-1,recovery_deadline=placement_stop-1,complete_matrix=request.get('complete_collector_matrix',False),on_rejection=rejected_matrix if request.get('complete_collector_matrix') else None,exit_bounds_nm=core_exit_frame_nm,prepared_usb=prepared_usb,usb_max_length_nm=request.get('usb_max_length_nm',...),**({'module_power_ids':recovery_ids} if recovery_ids is not None else {}),**source_options)
+    from smilepcb.keyboard_routing.retained_field import retaining
+    from smilepcb.keyboard_routing.feeder_budget import planning
+    with retaining(retained), planning(request.get('search_lookahead'),alternative=(
+      request.get('has_next_pose') and draft is not None and draft.alternative)):
+     cfg,result['ordered_controller']=prepare_ordered_controller(board,cfg,deadline=stop-1,recovery_deadline=placement_stop-1,complete_matrix=request.get('complete_collector_matrix',False),on_rejection=rejected_matrix if request.get('complete_collector_matrix') else None,exit_bounds_nm=core_exit_frame_nm,prepared_usb=prepared_usb,usb_max_length_nm=request.get('usb_max_length_nm',...),**({'module_power_ids':recovery_ids} if recovery_ids is not None else {}),**source_options)
    if not result['ordered_controller']['accepted']:
     (project/MARKER).unlink(missing_ok=True)
     p.SaveBoard(str(project/'rejected-placement.kicad_pcb'),board)
@@ -549,6 +579,8 @@ if pose:
     p.SaveBoard(str(project/'rejected-placement.kicad_pcb'),board)
     result.update(status='access-rejected',elapsed_s=time.monotonic()-started)
     print(json.dumps(result));raise SystemExit(0)
+  if request.get('retain_field') and retained is not None and cfg['layout'].get('rgb'):
+   result['retained_rgb']=retained.transfer_rgb(cfg,min(placement_stop-2,time.monotonic()+15))
   from smilepcb.usb_policy import resolve_usb_max_length_nm
   cfg.setdefault('routing_preparation',{})['usb_max_length_nm']=resolve_usb_max_length_nm(request.get('usb_max_length_nm',...))
   require_via_land_clearance(board);board.BuildConnectivity()

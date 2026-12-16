@@ -78,7 +78,7 @@ Supported widths are 1, 1.25, 1.5, 1.75, 2, 2.25, 2.75, 3 and 6.25u.
 Tall keys must be 1u by 2u. Rotations, compound keys such as ISO Enter,
 and overlapping layout options are rejected.
 
-In 1.2.0, omit `--config` to generate a starter
+Omit `--config` to generate a starter
 `keyboard.json` from the legends. RGB defaults to off. Use `--rgb` to enable it.
 Preview the JSON on stdout or save a new file to edit.
 
@@ -122,7 +122,8 @@ smilepcb build --kle layout.kle.json --config keyboard.json --tools tools.json \
   --unified-controller-plan --component-corridors \
   --placement-attempts 4 --placement-budget-s 600 \
   --completion-budget-s 600 --routing-quality legacy \
-  --process-profile fr4-2l-1oz-0p5-0p2 --usb-max-length-mm none
+  --process-profile fr4-2l-1oz-0p5-0p2 --usb-max-length-mm none \
+  --field-first --retain-field --search-lookahead --trial-fill --fast-finish
 ```
 
 Use `compact68` or `st40-grid48` when copying the other examples. Keep the ST40
@@ -132,6 +133,35 @@ overlapping 2u position and disables RGB. The generated board uses SmilePCB
 hardware. The example command above reproduces the RGB profile on ANSI61
 and Compact68. The USB length cap is disabled for this profile. Omit
 `--usb-max-length-mm none` for the default 20 mm limit.
+
+### Faster ordered builds in 1.3.0
+
+The example command enables five CLI options. Omit all five to use the
+previous command. The first three require ordered routing, component
+corridors and a unified controller plan.
+
+- `--field-first` drafts the switch field before choosing the first STM32
+  placement. The draft helps rank the side and rotation of the controller.
+- `--retain-field` rechecks drafted groups against the placed components and
+  USB path. The router can keep compatible groups and rebuild blocked ones.
+  This option implies `--field-first`.
+- `--search-lookahead` probes exits, budgets early signal and matrix searches
+  by state count, and can move on when a pose stalls and alternatives remain.
+  It also implies `--field-first`. A separate connectivity check determines
+  whether a finer pass can be skipped. Time limits still apply.
+- `--trial-fill` tests ground fill on a copy when a final RGB supply
+  connection is missing. The router checks connectivity before accepting it.
+- `--fast-finish` overlaps cleanup on a copy with intermediate checks.
+
+The `--fast-finish` flag batches endpoint cleanup, optional bank
+reflow and corner alignment on a separate project copy. It queries KiCad
+connectivity for dangling ends and preserves the pad partitions after each
+cleanup. The saved candidate must pass the independent board checks, ERC and
+DRC before it replaces the original. If the candidate is rejected, the normal
+finishing path runs with the remaining time. The default is unchanged.
+`finished/fast-result.json` records the attempt and any fallback reason.
+
+### Output and fabrication settings
 
 Output must be new and outside the installation/controller-source directory.
 All projects, intermediate attempts, checks, firmware, native configuration and
@@ -169,8 +199,9 @@ the previous project. Inspect `bank_reflow` in the top-level `result.json`.
 
 A successful run records `complete: true` and `fresh_from_kle: true`.
 Find the accepted board in `finished/project/`, firmware in
-`finished/firmware/` and final bank evidence, when applied, in
-`finished/bank-reflow/`. Failed runs retain diagnostics and `failure.json`.
+`finished/firmware/` and the fast path receipt in
+`finished/fast-result.json` when that path runs. The separate bank pass writes
+its evidence to `finished/bank-reflow/`. Failed runs retain diagnostics and `failure.json`.
 
 The completion budget covers the final stages only. Freerouting runs with
 a 512 MiB heap and two CPUs. QMK uses two compiler jobs. Native processes

@@ -6,6 +6,15 @@ from .local_router import LocalRouter
 class KeyboardRouter(LocalRouter):
     allow_penalty_fallback=False
 
+    @property
+    def clear_checks_grid_ports(self):
+        # This implementation always delegates to LocalRouter.collisions,
+        # which checks the exact segment and the current launch policy.
+        # Keep the explicit grid witness for custom collision oracles.
+        return (type(self) is KeyboardRouter and
+                getattr(self.clear,'__func__',None) is LocalRouter.clear and
+                getattr(self.collisions,'__func__',None) is KeyboardRouter.collisions)
+
     def __init__(self,*args,reserved_shapes=(),**kwargs):
         super().__init__(*args,**kwargs)
         self.reserved_shapes=tuple(reserved_shapes)

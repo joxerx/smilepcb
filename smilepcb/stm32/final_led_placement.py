@@ -13,7 +13,7 @@ def native_data_offsets(project,*,p):
                  for number in ('3','2'))
 
 
-def orient_final_led_chain(board,cfg,lookup,*,p,deadline,data_offsets):
+def orient_final_led_chain(board,cfg,lookup,*,p,deadline,data_offsets,lead_nm=None):
     """Use actual pad geometry, not native backside angle conventions.
 
     This proposes only 0/180 rotations at fixed LED sites. The caller must
@@ -36,7 +36,10 @@ def orient_final_led_chain(board,cfg,lookup,*,p,deadline,data_offsets):
         matches=[angle for angle in (0,180) if actual==tuple(posed_offset(q,side,angle) for q in offsets)]
         if len(matches)!=1:raise ValueError('Unexpected native LED data-pad geometry')
         current[key]=matches[0]
-    driver=lookup['R_RGB'];lead=position(next(pad for pad in driver.Pads() if pad.GetNumber()=='2'))
+    if lead_nm is None:
+        driver=lookup['R_RGB']
+        lead_nm=position(next(pad for pad in driver.Pads() if pad.GetNumber()=='2'))
+    lead=lead_nm
     rotations=chain_rotations(order,positions,offsets,side=side,lead_nm=lead)
     if time.monotonic()>=deadline:raise TimeoutError('Final LED placement budget exhausted')
     for key,f in footprints.items():

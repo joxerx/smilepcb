@@ -90,7 +90,7 @@ def _lateral_matrix_fit(core_objects, cfg, baseline, lane_pitch):
     return estimate
 
 
-def balance_packed_core(board,cfg,core_objects,baseline_pose,*,deadline,legal,excluded=(),allowed_rotations=(0,90,180,270),grid_phase=0,grid_resume=None):
+def balance_packed_core(board,cfg,core_objects,baseline_pose,*,deadline,legal,excluded=(),allowed_rotations=(0,90,180,270),grid_phase=0,grid_resume=None,field_draft=None):
     """Consume the existing four-side search at the actual pre-aux boundary.
 
     Estimates rank proposals. The caller's unchanged Native geometry checker
@@ -113,14 +113,17 @@ def balance_packed_core(board,cfg,core_objects,baseline_pose,*,deadline,legal,ex
     if matrix_fit and cfg.get('mcu_gpio_pads'):
         from .field_runways import runway_estimator
         runways = runway_estimator(oracle,cfg,core_objects,baseline,pitch,rules.m_TrackMinWidth)
+    estimate = getattr(oracle, 'candidate', oracle)
     def measure(pose,*,deadline=None):
         if pose['rotation_deg'] not in allowed_rotations:return {'legal':False,'status':'rotation_constraint'}
-        result = oracle(pose,deadline=deadline)
+        # Preserve the baseline diagnostics even if its centre is obstructed.
+        at_baseline = pose['origin_nm'] == baseline['origin_nm'] and pose['rotation_deg'] == baseline['rotation_deg']
+        result = (oracle if at_baseline else estimate)(pose,deadline=deadline)
         if matrix_fit is not None and result['legal']:
             result['matrix_bank_fit'] = matrix_fit(pose, result['side_space_nm'])
             if runways:
                 plan = runways(pose)
-                if excluded and plan and plan.get('paired_lanes', 0) >= 2:
+                if (excluded or field_draft is not None) and plan and plan.get('paired_lanes', 0) >= 2:
                     result['paired_lanes'] = plan['paired_lanes']
                 preference = plan['score'] if plan else (0,)*(8 if cfg['layout'].get('rgb') else 7)
                 result['matrix_bank_fit'] = (*preference, *result['matrix_bank_fit'])
@@ -156,13 +159,14 @@ def balance_packed_core(board,cfg,core_objects,baseline_pose,*,deadline,legal,ex
         if rows:
             row=min(rows,key=lambda q:(_balanced_metrics(q),sum((q['pose']['origin_nm'][i]-baseline['origin_nm'][i])**2 for i in (0,1)),q['pose']['origin_nm']))
             candidates.append(dict(row['pose'],diagnostics={k:v for k,v in row.items() if k not in ('pose','phase','step_nm')}))
-            if failed_regions:
-                # An opposite rotation can serve both banks in a rejected
-                # district. Keep that option beside the spatial fallback.
+            if failed_regions or field_draft is not None:
+                # Surface the best paired escape for each rotation even
+                # when the overall winner for that angle serves one bank.
                 paired = [q for q in rows if q.get('paired_lanes')]
                 if paired:
                     best = min(paired, key=lambda q: (-q['paired_lanes'], _balanced_metrics(q), q['pose']['origin_nm']))
                     candidates.append(dict(best['pose'], diagnostics={k:v for k,v in best.items() if k not in ('pose','phase','step_nm')}))
+            if failed_regions:
                 spatial=min(rows,key=lambda q:(same_region(q['pose']),_balanced_metrics(q),
                     sum((q['pose']['origin_nm'][i]-baseline['origin_nm'][i])**2 for i in (0,1)),q['pose']['origin_nm']))
                 candidates.append(dict(spatial['pose'],diagnostics={k:v for k,v in spatial.items() if k not in ('pose','phase','step_nm')}))
@@ -179,10 +183,12 @@ def balance_packed_core(board,cfg,core_objects,baseline_pose,*,deadline,legal,ex
         return not plan or any(abs(arm['x']-arm['start'])<process_pitch for arm in plan['arms'].values())
     def paired_retry(q):
         lanes = q['diagnostics'].get('paired_lanes', 0)
-        if not lanes:
+        if not lanes or not failed_regions:
             return (1, False, 0)
         return (0, q['rotation_deg'] in tried_angles, -lanes)
     ranked.sort(key=lambda q:(loses_banks(q),paired_retry(q),same_region(q),*ordinary(q)))
+    scores = (field_draft.order(ranked, runways, core_objects, baseline, pitch, process_pitch)
+              if field_draft is not None else {})
     # New regions are a preference, never a prohibition. Retain one ordinary
     # fallback within the existing six Native admissions if new regions fail.
     if ordinary_leader is not None and ordinary_leader not in ranked[:6]:
@@ -198,6 +204,8 @@ def balance_packed_core(board,cfg,core_objects,baseline_pose,*,deadline,legal,ex
         _move_packed_core(core_objects,baseline,pose)
         try:
             if legal(core_objects) and time.monotonic()<deadline:
+                if id(candidate) in scores:
+                    report['field_fit'] = scores[id(candidate)]
                 report.update(native_legal=True,selected_metrics=deepcopy(candidate['diagnostics']))
                 if runways:
                     report['field_runways'] = runways(pose)
@@ -468,6 +476,74 @@ class _NativePoseOracle:
         self.extraction=dict(core_features=len(self.core),fixed_features=len(self.fixed),row_buckets=len(self.rows),column_buckets=len(self.columns),elapsed_s=time.monotonic()-started,foreign_gap_nm=gap,hole_gap_nm=hole_gap,edge_gap_nm=edge_gap,core_required_gap_nm=core_gap)
         self.material=p.SHAPE_POLY_SET()
         if not board.GetBoardPolygonOutlines(self.material,False):raise ValueError('Invalid actual board material')
+
+    def _template(self, angle):
+        """Rigid features relative to the origin, once per cardinal rotation."""
+        if not hasattr(self, '_templates'):
+            self._templates = {}
+        if angle not in self._templates:
+            features = _transform_features(self.core, self.baseline['origin_nm'],
+                                           self.baseline['rotation_deg'], (0, 0), angle)
+            boxes = [f['box'] for f in features]
+            envelope = (min(a for a,_,_,_ in boxes), min(b for _,b,_,_ in boxes),
+                        max(c for _,_,c,_ in boxes), max(d for _,_,_,d in boxes))
+            # Large courtyards are cheap early witnesses. Only an individual
+            # feature can reject a pose, never the gap between two islands.
+            features.sort(key=lambda f: (f['box'][2]-f['box'][0]) *
+                                        (f['box'][3]-f['box'][1]), reverse=True)
+            self._templates[angle] = envelope, features, max(f.get('gap_nm', 0) for f in features)
+        return self._templates[angle]
+
+    def candidate(self, pose, *, deadline=None):
+        """Return legality and ranking metrics only. Admission still uses KiCad."""
+        if deadline is not None:
+            _check(deadline)
+        x, y = pose['origin_nm']
+        (left, top, right, bottom), features, margin = self._template(pose['rotation_deg'])
+        if (left+x < self.bounds[0] or top+y < self.bounds[1] or
+                right+x > self.bounds[2] or bottom+y > self.bounds[3]):
+            return {'legal': False}
+        rows, cols = set(), set()
+        for i in range((top+y)//self.cell_nm, (bottom+y)//self.cell_nm+1):
+            rows.update(self.rows.get(i, ()))
+        for i in range((left+x)//self.cell_nm, (right+x)//self.cell_nm+1):
+            cols.update(self.columns.get(i, ()))
+        # A collision requires overlap on both axes. Both indices already
+        # include the larger of the core and obstacle clearance margins.
+        for index in rows & cols:
+            obstacle = self.fixed[index]
+            a,b,c,d = obstacle['box']
+            a,b,c,d = a-x,b-y,c-x,d-y
+            g = max(margin, obstacle.get('gap_nm', 0))
+            if a-g > right or c+g < left or b-g > bottom or d+g < top:
+                continue
+            for f in features:
+                u,v,w,z = f['box']
+                if a-g > w or c+g < u or b-g > z or d+g < v:
+                    continue
+                gap = _feature_margin(f, obstacle)
+                if gap is not None and a-gap <= w and c+gap >= u and b-gap <= z and d+gap >= v:
+                    return {'legal': False}
+        # Side space requires overlap on only one axis. Scan a cross around
+        # the entire core. Omitted obstacles are farther than span from any
+        # side they could constrain. If any side can see farther, fall back
+        # to the unbounded scan rather than clamping the ranking distance.
+        span = 3 * self.cell_nm
+        local = set()
+        for i in range((top+y-span)//self.cell_nm, (bottom+y+span)//self.cell_nm+1):
+            local.update(cols.intersection(self.rows.get(i, ())))
+        for i in range((left+x-span)//self.cell_nm, (right+x+span)//self.cell_nm+1):
+            local.update(rows.intersection(self.columns.get(i, ())))
+        moved = []
+        for feature in features:
+            a,b,c,d = feature['box']
+            moved.append(dict(feature, box=[a+x, b+y, c+x, d+y]))
+        result = _space_metrics(moved, [self.fixed[i] for i in local], self.bounds,
+                                access_depth_nm=self.depth,
+                                contains=lambda u,v: self.material.Contains(self.p.VECTOR2I(u,v)))
+        if result['legal'] and max(result['side_space_nm'].values()) > span:
+            return self(pose, deadline=deadline)
+        return result
 
     def __call__(self,pose,*,deadline=None):
         if deadline is not None:_check(deadline)

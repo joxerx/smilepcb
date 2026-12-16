@@ -60,7 +60,7 @@ self-contained introductory example in this release.
 ## Fresh STM32 generation
 
 The installed CLI and MCP tool `generate_keyboard` use the same generator.
-In 1.2.0 you can omit `config` to infer a single US QMK
+You can omit `config` to infer a single US QMK
 layer from standard KLE or KLE-ng JSON. Set `"rgb": true` for lighting in
 that mode. With an explicit config, leave lighting to the file. Check
 `inferred_config.disabled_key_ids` for keys assigned `KC_NO`. The

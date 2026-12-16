@@ -2,6 +2,26 @@
 
 Changes are recorded here and on the GitHub Releases page.
 
+## 1.3.0 (2026-12-16)
+
+- Add opt-in CLI flags for faster ordered builds. Draft the matrix before
+  STM32 placement with `--field-first`, then reuse verified groups with
+  `--retain-field`.
+- Probe MCU exits and budget early connections by search states with
+  `--search-lookahead`. Avoid repeated A* work on unchanged copper islands
+  when a finer search remains available.
+- Try ground fill on a copy before repairing a final RGB rail with
+  `--trial-fill`. Batch endpoint cleanup and bundle alignment with
+  `--fast-finish`. Require independent connectivity and KiCad checks.
+- Update the routing replay with four saved PCB states per example.
+  The final state combines cleanup and fanout.
+- Record full builds of 5:19 for ANSI61 RGB and 5:09 for Compact68 RGB.
+  Both passed saved-copy ERC, DRC and connectivity checks and built QMK.
+  Peak RSS increased on both examples. See the [measurement details](docs/qualification/1.3.0.json)
+  and the [CLI command](README.md#build-from-kle).
+- The ST40-derived 4x12 input exhausted the placement
+  budget with RGB off on both 1.2.0 and 1.3.0.
+
 ## 1.2.0 (2026-12-16)
 
 - Build from supported KLE and KLE-ng JSON with an optional keyboard config

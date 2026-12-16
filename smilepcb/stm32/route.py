@@ -69,6 +69,76 @@ def rgb_power_nets(cfg):
             for net in part['nets'].values() if net.startswith('+')}
 
 
+def try_supply_fill(project, out, independent, call, *, planes, power, protected):
+    """Try a single open RGB rail with its actual return plane in place.
+
+    A pre-fill move can join the rail while splitting a local return. The
+    flat gap count misses this opportunity. Keep the unfilled board intact
+    until a saved copy proves all contacts, including the returns.
+    """
+    from smilepcb.keyboard_build import routing_transaction
+
+    missing = independent['pad_groups_missing']
+    planes = set(planes)
+    signals = set(missing) - planes
+    if (len(signals) != 1 or not signals.issubset(power) or not planes.intersection(missing)
+            or missing[next(iter(signals))] != 1
+            or any(type(n) is not int or n <= 0 for n in missing.values())
+            or sum(missing.values()) != independent['pad_group_gaps']
+            or independent.get('matrix_field_preserved') is not True):
+        return None
+    source = project / 'keyboard.kicad_pcb'
+    if has_zones(source):
+        return None
+    rails = planes | signals
+    protected = set(protected)
+
+    def fixed(copper):
+        return {uid: item for uid, item in copper.items()
+                if uid in protected or item['net'] not in rails}
+
+    def proven(proof):
+        return (proof.get('matrix_field_preserved') is True
+                and proof.get('all_pin_nets_match') is True
+                and proof.get('all_key_and_led_centres_match') is True
+                and proof.get('copper_layers') == 2)
+
+    def repair(candidate):
+        board = candidate / source.name
+        original = fixed(inventory(board))
+        if not protected.issubset(original):
+            return independent
+        call('planes', 'trial-planes', board_override=board)
+        call('stitch', 'trial-stitch', board_override=board)
+        filled = call('verify', 'trial-filled', board_override=board)
+        if (not proven(filled) or not has_zones(board)
+                or filled['pad_groups_missing'] != dict.fromkeys(signals, 1)
+                or filled['pad_group_gaps'] != 1):
+            return independent
+        copper = inventory(board)
+        if fixed(copper) != original:
+            return independent
+        result = call('complete', 'trial-supply', board_override=board, budget_s=82,
+                      strategy='signal_negotiate', protected_ids=sorted(original))
+        removed = result.get('removed_source_ids')
+        if (result.get('accepted') is not True or result.get('pad_group_gaps') != 0
+                or result.get('old_pad_partitions_preserved') is not True
+                or result.get('matrix_field_preserved') is not True
+                or not isinstance(removed, list) or not set(removed) <= copper.keys() - original.keys()):
+            return independent
+        proof = call('verify', 'trial-saved', board_override=board)
+        if (not proven(proof) or proof['pad_group_gaps'] or proof['pad_groups_missing']
+                or not has_zones(board) or fixed(inventory(board)) != original):
+            return independent
+        return proof
+
+    try:
+        trial = routing_transaction(project, out/'trial-fill', repair, independent)
+    except (TimeoutError, subprocess.TimeoutExpired):
+        return None
+    return trial['independent'] if trial['accepted'] else None
+
+
 def retry_rgb_links(independent, call, rgb):
     """Retry only still-open data links between the usual coarse and fine grids."""
     pending = sorted(set(independent['pad_groups_missing']).intersection(rgb))
@@ -146,6 +216,37 @@ def ordered_checks(project, destination, run_checks):
         return run_checks(project, destination, "keyboard", timeout_s=240)
     except (subprocess.TimeoutExpired, TimeoutError) as error:
         raise UnfinishedBoardCheck("Native board verification timed out") from error
+
+
+def route_signal_phases(phases, call, output, control_width_nm, *, adaptive):
+    """Always finish a phase with an independent check on the saved board."""
+    proof=None
+    for phase,nets in phases:
+        if not nets or phase in ('rows','columns'):
+            continue
+        width=control_width_nm if phase=='control' else 150000
+        coarse=call('components',phase+'-0',include_nets=nets,grid_step_nm=500000,
+                    connection_budget_s=3,completion_search=False,track_width_nm=width,
+                    **({'next_grid_nm':125000} if adaptive else {}))
+        proof=None
+        if adaptive and all(q['connected'] for q in coarse['graph']['attempts']):
+            # A timeout can leave no attempts at all. Only the independent
+            # pad graph can prove that the fine pass has nothing to do.
+            check=call('verify',phase+'-connectivity')
+            if not any(check['pad_groups_missing'].get(net,0) for net in nets):
+                proof=check
+            else:
+                (output/(phase+'-coarse-check.json')).write_text(json.dumps(check,indent=2)+'\n')
+        if proof is None:
+            call('components',phase+'-1',include_nets=nets,grid_step_nm=125000,
+                 connection_budget_s=3,completion_search=True,track_width_nm=width)
+            proof=call('verify',phase+'-connectivity')
+    if adaptive and proof is not None:
+        # No worker or board edit intervenes between the last check and
+        # this handoff. Preserve the usual preplane receipt for diagnostics.
+        (output/'preplane-connectivity.json').write_text(json.dumps(proof,indent=2)+'\n')
+        return proof
+    return call('verify','preplane-connectivity')
 
 
 def main():
@@ -238,27 +339,30 @@ def main():
     native_candidate = None
     global_error = None
     try:
-        for phase, nets in phases:
-            if not nets or phase in ('rows','columns'):
-                continue
-            for index, grid in enumerate((500000, 125000)):
-                call("components", phase + "-" + str(index), include_nets=nets,
-                     grid_step_nm=grid, connection_budget_s=3,
-                     completion_search=index>0,
-                     track_width_nm=control_width_nm if phase == "control" else 150000)
-            call("verify", phase + "-connectivity")
-        preplane=call("verify", "preplane-connectivity")
+        preplane=route_signal_phases(phases,call,out,control_width_nm,
+                                     adaptive='--search-lookahead' in sys.argv[5:])
         protected=[uid for uid,binding in inventory(board).items() if binding["net"] in ("USB_DP","USB_DM")]
-        recovered = recover_preplane_signals(project,out/"preplane-recovery",preplane,call,
-            plane_nets=cfg["plane_nets"],protected_ids=protected,deadline=time.perf_counter()+200)
-        rgb = dict(phases).get('rgb', ())
-        retried = retry_rgb_links(recovered, call, rgb)
-        call("planes", "planes")
-        call("stitch", "stitch")
-        independent = call("verify", "independent-native")
-        independent = finish_last_link(project, out, independent, call,
-            rgb=rgb, planes=cfg['plane_nets'], protected=protected, after_rgb_retry=retried,
-            power=rgb_power_nets(cfg))
+        filled = None
+        if '--trial-fill' in sys.argv[5:]:
+            filled = try_supply_fill(project, out, preplane, call, planes=cfg['plane_nets'],
+                                     power=rgb_power_nets(cfg), protected=protected)
+        if filled is None:
+            recovered = recover_preplane_signals(project,out/"preplane-recovery",preplane,call,
+                plane_nets=cfg["plane_nets"],protected_ids=protected,deadline=time.perf_counter()+200)
+            rgb = dict(phases).get('rgb', ())
+            retried = retry_rgb_links(recovered, call, rgb)
+            call("planes", "planes")
+            call("stitch", "stitch")
+            independent = call("verify", "independent-native")
+            independent = finish_last_link(project, out, independent, call,
+                rgb=rgb, planes=cfg['plane_nets'], protected=protected, after_rgb_retry=retried,
+                power=rgb_power_nets(cfg))
+        else:
+            independent = filled
+            (out/'independent-native.json').write_text(json.dumps(filled, indent=2)+'\n')
+        if '--stage-finish' in sys.argv[5:] and not independent["pad_group_gaps"]:
+            from smilepcb.stm32.overlap import snapshot
+            snapshot(project, out)
         checks = ordered_checks(project, out / "ordered-native-checks", rule_checks)
         if (checks["erc"]["severity"] or checks["drc"]["severity"].get("error")
                 or checks["drc"]["schematic_parity"]):

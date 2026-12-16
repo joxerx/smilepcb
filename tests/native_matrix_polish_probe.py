@@ -21,4 +21,94 @@ for case in ('jog','interior','expired','contact'):
  if case=='contact':report['contacts']=prune_matrix_contacts(b,protected_ids={uid},eligible_nets={'signal'},deadline=time.monotonic()+10)
  after=snapshot(b);result[case]={'report':report,'unchanged':before==after,'fixed_exact':after['tracks'][uid]==before['tracks'][uid],'footprints_exact':before['footprints']==after['footprints'],'track_count_before':len(before['tracks']),'track_count_after':len(after['tracks'])}
  p.SaveBoard(str(out/(case+'.kicad_pcb')),b)
+
+# Compare fresh and shared native obstacles after a replacement and rollback.
+from smilepcb.keyboard_routing.local_router import LocalRouter, vec
+from smilepcb.keyboard_routing.matrix_polish import _fixed_router, _with_live_segments
+
+
+def check_scene():
+    items = {t.m_Uuid.AsString(): t for t in b.GetTracks()}
+    original = next(t for t in items.values() if t.GetNetname() == 'signal')
+    key = original.m_Uuid.AsString()
+    a, z = original.GetStart(), original.GetEnd()
+    width = original.GetWidth()
+    work = [dict(ids=[key], width=width)]
+    deadline = time.monotonic() + 10
+    assert _fixed_router(b, work, [object()], deadline, (), items) is None
+    assert _fixed_router(b, work, [], deadline, ['deferred'], items) is None
+    assert _fixed_router(b, work + [dict(width=width+1)], [], deadline, (), items) is None
+    fixed = _fixed_router(b, work, [], deadline, (), items)
+    base = fixed[0]
+    saved = original.Duplicate()
+    saved.SetUuid(p.KIID(key))
+    replacement = [(5_000_000, 11_000_000), (8_000_000, 11_000_000)]
+
+    def compare():
+        tracks = {t.m_Uuid.AsString(): t for t in b.GetTracks()}
+        branch = _with_live_segments(fixed, tracks, deadline)
+        fresh = LocalRouter(b, compact=True, track_width_nm=width, deadline=deadline)
+        assert branch.minimum_clearance == fresh.minimum_clearance
+        assert branch.net_clearances == fresh.net_clearances
+        def segments(router):
+            return sorted((t['net'],t['layer'],t['start'],t['end'],t['width'])
+                          for t in router.indexed_segments())
+        assert segments(branch) == segments(fresh)
+        def obstacles(router):
+            return {(layer, cell): sorted((uid,net,gap) for uid,_,net,gap in bucket)
+                    for layer, cells in router.buckets.items() for cell, bucket in cells.items()}
+        assert obstacles(branch) == obstacles(fresh)
+        for probe in (p.SHAPE_SEGMENT(a,z,width), p.SHAPE_SEGMENT(*map(vec,replacement),width)):
+            for layer in (p.F_Cu, p.B_Cu):
+                assert set(branch.collisions(probe,layer,'power')) == set(fresh.collisions(probe,layer,'power'))
+        return branch
+
+    compare()
+    b.Delete(original)
+    branch = compare()
+    branch.add_path(replacement, p.F_Cu, 'signal')
+    assert not base.added
+    assert branch.added
+    compare()
+    for track in list(b.GetTracks()):
+        if track.m_Uuid.AsString() in branch.added:
+            b.Delete(track)
+    b.Add(saved)
+    compare()
+
+
+with generation_profile('dsn-process-v2'):
+    check_scene()
+result['matched_fresh_after_rollback'] = True
+
+def check_boundary_turns():
+    from smilepcb.keyboard_routing.bundle_polish import _joins_clear
+    board = p.BOARD()
+    board.Add(p.NETINFO_ITEM(board, 'lane'))
+    def line(x):
+        t = p.PCB_TRACK(board)
+        t.SetNet(board.FindNet('lane'))
+        t.SetLayer(p.B_Cu)
+        t.SetStart(p.VECTOR2I(0, 0))
+        t.SetEnd(p.VECTOR2I(x, 0))
+        board.Add(t)
+        return t
+    kept = line(3000000)
+    old = [(-1000000, -2000000), (-1000000, -1000000), (0, 0)]
+    square = [(-1000000, -2000000), (0, -1000000), (0, 0)]
+    def allowed(path, original, items=(kept,)):
+        return _joins_clear(board, path, p.B_Cu, 'lane', (), items=items, incumbent=original)
+    assert not allowed(square, old)
+    assert not allowed(square[::-1], old[::-1])
+    assert allowed(old, square)
+    assert allowed(square, square)
+    kink = [(0, -3000000), (-1000000, -2000000), (0, -1000000), (0, 0)]
+    assert allowed([(0, -3000000), (0, 0)], kink)
+    kink = [(0, -3000000), (0, -2000000), (-1000000, -1000000), (0, 0)]
+    assert allowed([(0, -3000000), (0, 0)], kink)
+    assert allowed(square, old, (kept, line(-3000000)))
+    assert not allowed([(1000000, -1000000), (0, 0)], old)
+
+check_boundary_turns()
+result['checked_boundary_turns'] = True
 (out/'report.json').write_text(json.dumps(result,indent=2))

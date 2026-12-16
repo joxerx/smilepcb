@@ -50,9 +50,17 @@ def change_bank(before, after, field, *, columns, auxiliary, owned, protected, e
     return result
 
 
+def dangling_ids(board):
+    """Query KiCad's connectivity index, ignoring tracks within pads."""
+    board.BuildConnectivity()
+    graph = board.GetConnectivity()
+    return sorted(t.m_Uuid.AsString() for t in board.GetTracks()
+                  if t.GetClass() == "PCB_TRACK" and graph.TestTrackEndpointDangling(t, True))
+
+
 def native(request):
     from smilepcb.native_worker import p, snapshot
-    from smilepcb.keyboard_routing.bank_reflow import reflow_copy
+    from smilepcb.keyboard_routing.bank_reflow import NoReflowCandidate, reflow_copy
     from smilepcb.keyboard_routing.field_contract import load, verify_native
     from smilepcb.keyboard_routing.interface_contract import load_interfaces, load_verified_interfaces
     from smilepcb.keyboard_routing.generation import generation_profile
@@ -83,7 +91,10 @@ def native(request):
             if not removed <= owned or not p.SaveBoard(str(dst), entry):
                 raise ValueError('Unowned removal or failed shortcut save')
         else:
-            report = reflow_copy(src, dst, timeout_s=deadline - time.monotonic())
+            try:
+                report = reflow_copy(src, dst, timeout_s=deadline - time.monotonic())
+            except NoReflowCandidate as exc:
+                return dict(accepted=False, outcome="no_candidate", reason=str(exc))
         proposed = p.LoadBoard(str(dst))
         if request.get('tidy'):
             updated = replace_field(before, snapshot(proposed), field, removed=removed,
@@ -99,6 +110,8 @@ def native(request):
         load_verified_interfaces(proposed, cfg, root, deadline=deadline, retire_completed=True)
         if proposed.GetConnectivity().GetUnconnectedCount(False):
             raise ValueError("Disconnected bank after save")
+        if request.get("check_endpoints"):
+            report["dangling_endpoints"] = dangling_ids(proposed)
         (root / MARKER).write_text(json.dumps(updated, indent=2) + "\n")
         dst.replace(src)
         return {"accepted": True, **report}
@@ -117,6 +130,14 @@ def promote(project, trial, deadline):
         for name, data in original.items():
             (project / name).write_bytes(data)
         raise
+
+
+def require_preserved(candidate, independent):
+    if (candidate["pad_group_gaps"] or candidate["copper_layers"] != 2
+            or not candidate["matrix_field_preserved"] or not candidate["all_pin_nets_match"]
+            or not candidate["all_key_and_led_centres_match"]
+            or candidate["usb_lengths_mm"] != independent["usb_lengths_mm"]):
+        raise ValueError("Bank verification failed")
 
 
 def finish(project, out, independent, checks, *, protected, deadline, verify, tidy=False):
@@ -143,11 +164,7 @@ def finish(project, out, independent, checks, *, protected, deadline, verify, ti
             return independent, checks, status
         record_creation(path, before, creator="corner-cleanup" if tidy else "lateral-bank-reflow")
         candidate = verify(path)
-        if (candidate["pad_group_gaps"] or candidate["copper_layers"] != 2
-                or not candidate["matrix_field_preserved"] or not candidate["all_pin_nets_match"]
-                or not candidate["all_key_and_led_centres_match"]
-                or candidate["usb_lengths_mm"] != independent["usb_lengths_mm"]):
-            raise ValueError("Bank verification failed")
+        require_preserved(candidate, independent)
         actual = rule_checks(trial, folder / "checks", "keyboard", timeout_s=240, deadline=deadline)
         require_clean_rules(actual)
         # The approved entry is also the before-view for this exact cold run.

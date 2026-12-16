@@ -662,7 +662,11 @@ def _run(request,*,preflight_elapsed_s=0):
             router.via_cost_nm=1000000;router.layer_change_heuristic_nm=0;router.heuristic_weight=5
             router.search_budget_s=router.connection_budget_s
             router.reserve_reverse=request.get('reserve_reverse',False)
-        count=route_components(board,router,nets,interface_refs=interface_refs)
+        next_grid=request.get('next_grid_nm')
+        if next_grid is not None and (interface_refs or request.get('completion_search')):
+            raise ValueError('Only a coarse signal pass may defer disconnected components')
+        count=route_components(board,router,nets,interface_refs=interface_refs,
+            **({'finer_grid_steps':(next_grid,), 'defer_failed_pairs':True} if next_grid is not None else {}))
         for zone in zones:board.Add(zone)
         if zones and not p.ZONE_FILLER(board).Fill(board.Zones()):raise ValueError('Cannot refill after signal routing')
         if not p.SaveBoard(request['board'],board):raise ValueError('Cannot save component routing')

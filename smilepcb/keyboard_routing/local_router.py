@@ -3,6 +3,7 @@
 This adds candidate copper only. Complete KiCad DRC and exact original-object
 preservation remain mandatory. It is not a fabrication acceptance shortcut.
 """
+from copy import copy
 import math
 import time
 from smilepcb.native_worker import p
@@ -87,15 +88,45 @@ class LocalRouter:
             for cell in self.cells(shape.BBox(),p.FromMM(.5)):
                 self.buckets[layer].setdefault(cell,[]).append(('filled-zone-'+str(i),shape,net,max(gap,p.FromMM(.201))))
 
-        self.minimum_clearance=max(self.minimum_clearance,self.generation.foreign_copper_clearance_nm)
-        self.net_clearances={net:max(gap,self.generation.foreign_copper_clearance_nm)
-                             for net,gap in self.net_clearances.items()}
+        self._apply_generation_clearances()
         from .interface_launches import current_launches,current_launch_inventory
         from .port_policy import PortPolicy
         ports=current_launches()
         self.launch_inventory=current_launch_inventory()
         self.launch_policy=PortPolicy(board,ports,track_width_nm=self.track_width,resolved=self.launch_inventory.resolved,repair_reserved=self.launch_inventory.repair_reserved) if ports else None
         self._captured_launch_policy=self.launch_policy;self._port_policy=None
+
+    def _apply_generation_clearances(self):
+        self.minimum_clearance=max(self.minimum_clearance,self.generation.foreign_copper_clearance_nm)
+        self.net_clearances={net:max(gap,self.generation.foreign_copper_clearance_nm)
+                             for net,gap in self.net_clearances.items()}
+
+    def indexed_segments(self):
+        return self._quality_tracks.values()
+
+    def with_live_segments(self, segments, *, deadline):
+        """Copy the copper buckets for one segment-only edit of a fixed scene.
+
+        Holes, pads, edges and outline remain fixed for the entire sweep.
+        Reapply the same native and generation floors as in a fresh build.
+        """
+        if self.port_policy is not None or self.board.Zones():
+            raise ValueError('Segment forks require a fixed scene without ports or zones')
+        router = copy(self)
+        router.deadline = deadline
+        router.added = []
+        router.buckets = {layer: {cell: entries.copy() for cell, entries in cells.items()}
+                          for layer, cells in self.buckets.items()}
+        router.net_clearances = self.net_clearances.copy()
+        router._quality_tracks = self._quality_tracks.copy()
+        router._bundle_ranker = None
+        router.minimum_clearance = self.board.GetDesignSettings().m_MinClearance
+        for item in segments:
+            if item.GetClass() != 'PCB_TRACK':
+                raise ValueError('Only straight segments may change in a segment fork')
+            router.index(item)
+        router._apply_generation_clearances()
+        return router
 
     @property
     def port_policy(self):
@@ -294,9 +325,12 @@ class LocalRouter:
 
     def via_pair_clear(self,a,z):
         """Check planned annuli against the other planned physical hole."""
+        gap=self.generation.via_to_hole_clearance_nm
+        reach=self.via_width//2+self.drill//2+gap
+        if abs(a[0]-z[0])>reach or abs(a[1]-z[1])>reach:
+            return True
         ac=p.SHAPE_CIRCLE(vec(a),self.via_width//2);ah=p.SHAPE_CIRCLE(vec(a),self.drill//2)
         zc=p.SHAPE_CIRCLE(vec(z),self.via_width//2);zh=p.SHAPE_CIRCLE(vec(z),self.drill//2)
-        gap=self.generation.via_to_hole_clearance_nm
         return not (p.SHAPE.Collide(ac,zh,gap) or p.SHAPE.Collide(zc,ah,gap))
 
     def _check_corridor_path(self,path,layer,net):

@@ -1,7 +1,7 @@
 # Ordered routing in SmilePCB
 
-Use the [tested CLI command](../README.md#build-from-kle) or the
-[corresponding MCP job](workflows/cli-mcp.md#fresh-stm32-generation).
+Use the [tested CLI command](../README.md#build-from-kle) for the 1.3.0 speed options.
+The [MCP job](workflows/cli-mcp.md#fresh-stm32-generation) supports the ordered matrix profile.
 The standard matrix remains the default. The ordered geometry and path
 cost options are independent. The two examples use `--matrix-style ordered`
 and `--routing-quality legacy` together.
@@ -19,7 +19,16 @@ vertical runs and 45 degree diagonals on the opposite face. Controller
 feeders can run horizontally to collect several columns. Through vias
 provide short bridges where the preferred layer is obstructed.
 
-## What changes during the last pass
+## Finishing on a copy
+
+With [the 1.3.0 options](workflows/stm32.md#faster-ordered-builds-in-130),
+the router can clean up endpoints and align bundles on a copy while KiCad
+checks the intermediate project. The saved candidate has to pass its own
+connectivity and KiCad checks. The CLI records `fast_finish` in `result.json`.
+The [replay](https://joxerx.github.io/smilepcb/) shows these changes together
+in the Fanout step.
+
+## Separate bank pass without `--fast-finish`
 
 The build first checks a complete board with RGB, power, ground and
 firmware. With `--coherent-via-banks` and `--matrix-style ordered` enabled,

@@ -231,7 +231,7 @@ def attach_vias(board,router,ids):
     return count
 
 
-def route_components(board,router,nets,*,interface_refs=(),required_pad_ids=None,finer_grid_steps=(),refresh_components=False,prefer_small_goal=False,_refresh_state=None):
+def route_components(board,router,nets,*,interface_refs=(),required_pad_ids=None,finer_grid_steps=(),refresh_components=False,prefer_small_goal=False,defer_failed_pairs=False,_refresh_state=None):
     from .grid_search import search_many
     # A caller may defer a broad reverse only when its real resolution ladder
     # still contains a finer opportunity. Single/final resolutions keep it.
@@ -241,6 +241,8 @@ def route_components(board,router,nets,*,interface_refs=(),required_pad_ids=None
             raise ValueError('Remaining grid steps must be positive and strictly finer')
         previous=step
     if type(refresh_components) is not bool:raise ValueError('Component refresh must be boolean')
+    if defer_failed_pairs and (not finer_grid_steps or refresh_components or interface_refs or required_pad_ids is not None):
+        raise ValueError('Deferral requires a finer unconstrained signal pass')
     if type(prefer_small_goal) is not bool:raise ValueError('Small goal preference must be boolean')
     if refresh_components and _refresh_state is None:
         # One iterative owner, one unchanged router/deadline. Each inner pass
@@ -379,6 +381,7 @@ def route_components(board,router,nets,*,interface_refs=(),required_pad_ids=None
         finally:
             proposal['elapsed_s']=time.monotonic()-started;router.deadline=outer
 
+    from .feeder_budget import remaining
     def attempt(starts,targets,net,end,direction,searches):
         avoidance=getattr(router,'routing_penalty',None)
         fallback=avoidance and getattr(router,'allow_penalty_fallback',True)
@@ -386,11 +389,21 @@ def route_components(board,router,nets,*,interface_refs=(),required_pad_ids=None
             started=time.monotonic();entry={'direction':direction,'sources':len(starts),'targets':len(targets),
                 'grid_nm':getattr(router,'grid_step',250000),'deadline':router.deadline,
                 'connection_deadline':end,'phase':'preferred' if getattr(router,'routing_penalty',None) else 'plain'}
+            available=remaining(router, searches)
+            if available == 0:
+                return False
+            previous=getattr(router,'search_expansion_limit',None)
+            if available is not None:
+                router.search_expansion_limit=min(available,previous or available)
+                entry['expansion_limit']=router.search_expansion_limit
             error=None
             try:return search_many(router,starts,targets,net)
             except Exception as exc:
                 error=type(exc).__name__;raise
             finally:
+                if available is not None:
+                    if previous is None:del router.search_expansion_limit
+                    else:router.search_expansion_limit=previous
                 entry.update(elapsed_s=time.monotonic()-started,search=dict(getattr(router,'last_search',{}) or {}))
                 if error:entry['search']={'reason':'exception','error':error}
                 searches.append(entry)
@@ -415,9 +428,19 @@ def route_components(board,router,nets,*,interface_refs=(),required_pad_ids=None
     net_order=sorted(by_net,key=lambda net:(attempt_counts.get(net,0),-by_net[net][0][0] if interface_refs else 0))
     ordered=(candidate for row in itertools.zip_longest(*(by_net[net] for net in net_order))
              for candidate in row if candidate is not None)
+    failed_pairs=set()
+    skipped_pairs=0
     for _,a,b,aa,bb in ordered:
         if router.expired():break
         if find(a[0])==find(b[0]):continue
+        if defer_failed_pairs:
+            # Descriptors were built before any routes were committed. Several
+            # different contacts may now represent the same two live islands.
+            # On the fine pass rebuild both islands and their contacts.
+            pair_key=tuple(sorted((find(a[0]),find(b[0]))))
+            if pair_key in failed_pairs:
+                skipped_pairs+=1
+                continue
         if interface_refs and nodes[a[0]]['net'] in attached:continue
         if _refresh_state is not None:
             domain=(nodes[a[0]]['net'],tuple(sorted((component_ids[tuple(a)],component_ids[tuple(b)]))))
@@ -430,6 +453,9 @@ def route_components(board,router,nets,*,interface_refs=(),required_pad_ids=None
             # Only interchangeable ends may trade the old smaller-start rule.
             if len(aa)<len(bb):aa,bb=bb,aa
         elif b_source and not a_source or a_source==b_source and len(bb)<len(aa):aa,bb=bb,aa
+        batches = getattr(router, 'draft_links', None)
+        if batches is not None:
+            batch_start = len(router.added)
         end=min(outer or float('inf'),time.monotonic()+getattr(router,'connection_budget_s',5));searches=[]
         ok,proposal=pad_face_proposal(a,b,nodes[a[0]]['net'],end)
         # On the fine retry two free ends can have very different escape
@@ -451,12 +477,20 @@ def route_components(board,router,nets,*,interface_refs=(),required_pad_ids=None
             attempts[-1].update(graph_pass=_refresh_state['graph_passes'],component_sizes=[len(a),len(b)])
         net=nodes[a[0]]['net'];attempt_counts[net]=attempt_counts.get(net,0)+1
         if ok:
+            if batches is not None and len(router.added)>batch_start:
+                batches.append(router.added[batch_start:])
             join(a[0],b[0]);count+=1
+            failed_pairs.clear()
             if refresh is not None:refresh(graph)
             if interface_refs:attached.add(nodes[a[0]]['net'])
             if _refresh_state is not None:
                 _refresh_state['joined']=True;break
-    router.graph_diagnostic={'attempts':attempts,'attempt_counts':dict(attempt_counts)};return count
+        elif defer_failed_pairs:
+            failed_pairs.add(pair_key)
+    router.graph_diagnostic={'attempts':attempts,'attempt_counts':dict(attempt_counts)}
+    if defer_failed_pairs:
+        router.graph_diagnostic['deferred_component_pairs']=skipped_pairs
+    return count
 
 
 def negotiate_routes(board,nets,protected,deadline,*,router_factory=None,attempt_counts=None,interface_refs=(),required_pad_ids=None):

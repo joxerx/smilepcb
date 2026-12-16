@@ -6,6 +6,22 @@ import math
 import time
 
 
+def packing_batches(width, height, preferred, *, step=500000, batch_size=1024):
+    """Stream the exact distance, x, y order, preserving rotation boundaries."""
+    from heapq import merge
+    from itertools import islice
+
+    xs = sorted((abs(x - preferred[0]), x) for x in range(0, width + 1, step))
+    def row(y):
+        dy = abs(y - preferred[1])
+        for dx, x in xs:
+            yield dx + dy, x, y
+
+    points = merge(*(row(y) for y in range(0, height + 1, step)))
+    while batch := list(islice(points, batch_size)):
+        yield batch
+
+
 def _point(value):
     if not isinstance(value, (list, tuple)) or len(value) != 2 or any(type(x) is not int for x in value):
         raise ValueError('Integer nm point required')
@@ -186,8 +202,8 @@ def balanced_pose_search(bounds_nm, baseline, *, coarse_step_nm, min_step_nm, or
 
     The oracle measures the entire rigid core. Coverage refers ONLY to the
     requested coarse lattice, never all continuous positions or a global proof.
-    When that lattice exceeds the budget, globally stratified samples precede
-    refinement and coverage_complete is false. No near-baseline-only fallback.
+    When the lattice and its refinement compete for budget, sample globally
+    before refining and report the incomplete coverage.
     """
     if len(bounds_nm) == 4:
         if any(type(v) is not int for v in bounds_nm):
@@ -335,9 +351,27 @@ def balanced_pose_search(bounds_nm, baseline, *, coarse_step_nm, min_step_nm, or
         if type(prefix) is int and 0 < prefix < 4*site_count:
             prior = prefix
     prefix = prior
+    # A full lattice can fit yet starve the final refinement levels. Each
+    # seed tests eight neighbours in four rotations per level. Only an
+    # off-grid baseline may need its other three centre rotations as well.
+    levels, resolution = 0, coarse_step_nm
+    while resolution > min_step_nm:
+        resolution = max(min_step_nm, resolution // 2)
+        levels += 1
+    refine_cost = levels * limit * 8 * 4
+    if levels and baseline_sample and baseline_sample['legal'] and not baseline_on_lattice:
+        refine_cost += 3
+    # Keep the original lattice and retry identity. Like the time reserve,
+    # split a contested budget evenly, stopping only between whole sites.
+    reserve = (planned <= available_positions and
+               planned - prior + refine_cost > available_positions)
+    coarse_cap = max(4, (max_evaluations // 8) * 4)
     coarse_done, coarse_measured = 0, 0
     coarse_legal = {}
     for site, index in enumerate(indices):
+        if reserve and coarse_done >= coarse_cap and coarse_legal:
+            coarse_stop = 'refinement_reserve'
+            break
         x, y = xs[index % nx], ys[index // nx]
         for angle in (0, 90, 180, 270):
             position = 4*site + angle//90

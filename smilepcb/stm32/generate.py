@@ -4,6 +4,7 @@ Routing stage implementations are package-owned executable resources. Paths are
 explicit and every generated/cache/diagnostic file stays below the new output.
 """
 import argparse
+from contextlib import closing, nullcontext
 from copy import deepcopy
 import hashlib
 import json
@@ -67,7 +68,7 @@ def validate_controller_source(directory):
 STAGE_STOP_GRACE=3
 
 
-def run_stage(name,command,timeout,*,out,env,history,started):
+def run_stage(name,command,timeout,*,out,env,history,started,on_wait=None):
     from smilepcb.process_ownership import inherited_group_fds
     print(name,file=sys.stderr,flush=True);tick=time.monotonic();child=None;error=None
     (out/'progress.json').write_text(json.dumps({'stage':name,'elapsed_s':tick-started},indent=2)+'\n')
@@ -76,7 +77,18 @@ def run_stage(name,command,timeout,*,out,env,history,started):
             child=subprocess.Popen(command,cwd=out,env=env,stdout=log,stderr=subprocess.STDOUT,
                                    pass_fds=inherited_group_fds())
             try:
-                status=child.wait(timeout=timeout)
+                if on_wait is None:
+                    status=child.wait(timeout=timeout)
+                else:
+                    until=time.monotonic()+timeout
+                    while True:
+                        try:
+                            status=child.wait(timeout=min(0.2, max(0, until-time.monotonic())))
+                            break
+                        except subprocess.TimeoutExpired:
+                            if time.monotonic() >= until:
+                                raise subprocess.TimeoutExpired(command, timeout) from None
+                            on_wait()
             except BaseException:
                 # subprocess.run would immediately SIGKILL the host stage here,
                 # cutting off its detached compiler cleanup finally block.
@@ -166,7 +178,7 @@ def _execute(kle_file,config_file,tools_file,output,controller_source,args):
 
 def generate_keyboard(kle_file,config_file=None,tools_file=None,output=None,*,controller_source,rgb=False,
                       process_profile='fr4-2l-1oz-0p5-0p2',routing_quality='turns',
-                      completion_budget_s=3600,placement_attempts=8,placement_budget_s=220,coherent_via_banks=False,unified_controller_plan=False,component_corridors=False,usb_max_length_nm=...,matrix_style="standard"):
+                      completion_budget_s=3600,placement_attempts=8,placement_budget_s=220,coherent_via_banks=False,unified_controller_plan=False,component_corridors=False,usb_max_length_nm=...,matrix_style="standard",fast_finish=False,field_first=False,retain_field=False,trial_fill=False,search_lookahead=False):
     """Generate from KLE with an optional explicit keymap and require native/QMK proof."""
     if tools_file is None or output is None:
         raise ValueError('Provide tools_file and output')
@@ -180,6 +192,21 @@ def generate_keyboard(kle_file,config_file=None,tools_file=None,output=None,*,co
         preserve_core_routing=False,optimize_matrix_gpio=True,stop_after_placement=False,
         joint_controller=False,joint_board=False,with_fanout=False,routing_candidates=1)
     args.rgb = rgb
+    if type(fast_finish) is not bool:
+        raise ValueError('Fast finish must be boolean')
+    args.fast_finish = fast_finish
+    if type(retain_field) is not bool:
+        raise ValueError('Retain field must be boolean')
+    if type(search_lookahead) is not bool:
+        raise ValueError('Search lookahead must be boolean')
+    args.search_lookahead = search_lookahead
+    if type(field_first) is not bool or ((field_first or retain_field or search_lookahead) and (not component_corridors or matrix_style != 'ordered')):
+        raise ValueError('Field-first planning requires ordered matrix and component corridors')
+    args.field_first = field_first or retain_field or search_lookahead
+    args.retain_field = retain_field
+    if type(trial_fill) is not bool:
+        raise ValueError('Trial fill must be boolean')
+    args.trial_fill = trial_fill
     return _execute(kle_file,config_file,tools_file,output,controller_source,args)
 
 
@@ -211,8 +238,8 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
     if digest(donor)!=source_hashes['stm32_hotswap_chiffre.kicad_pcb']:raise ValueError('Public donor changed')
     (out/'inputs.json').write_text(json.dumps({**{name:digest(inputs/name) for name in ('layout.kle.json','keyboard.json')},**{'controller/'+name:digest(path) for name,path in source_files.items()}},indent=2)+'\n')
     (out/'code-hashes.json').write_text(json.dumps({str(p.relative_to(PACKAGE.parent)):digest(p) for p in sorted([*scripts.glob('*.py'),*PACKAGE.rglob('*.py')])},indent=2)+'\n')
-    def stage(name,command,timeout):
-        return run_stage(name,command,timeout,out=out,env=environment(),history=history,started=started)
+    def stage(name,command,timeout,**options):
+        return run_stage(name,command,timeout,out=out,env=environment(),history=history,started=started,**options)
     core='extracted';normalized='normalized'
     stage('extract',[KICAD_PYTHON,str(scripts/'extract_controller.py'),str(base),core],90)
     prepared_core=None;raw_cfg=None;module_project=None
@@ -241,10 +268,13 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
         core_file=base/normalized/'core.kicad_pcb'
     batch=out/'layouts';batch.mkdir()
     accepted=None;rejected={False:[],True:[]};grid_phase={False:0,True:0};resume={};attempts=[];routed=[];base_angle=None
+    swapped = False
     for index in range(args.placement_attempts):
         mirror=bool(index//4) if args.routing_candidates>1 else bool(index%2)
         if args.routing_candidates==1 and args.placement_attempts>1 and _prefer_front(
                 raw_cfg, coherent=getattr(args, 'coherent_via_banks', False)):
+            mirror = not mirror
+        if swapped:
             mirror = not mirror
         attempt=out/('placement-'+str(index));project=attempt/'project';project.mkdir(parents=True)
         cfg=deepcopy(raw_cfg) if raw_cfg is not None else design(parse_layout((inputs/'layout.kle.json').read_text(),json.loads((inputs/'keyboard.json').read_text())),controller_origin_mm=(0,0))
@@ -263,6 +293,10 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
             'access_budget_s':70,'require_controller_access':not (args.joint_controller or args.joint_board or args.native_staged),'fanout_rows':3 if args.native_staged else 0,'mirror_core':mirror,'excluded_core_poses':rejected[mirror],
             'core_rotation_deg':((base_angle+90*(index%4))%360 if args.routing_candidates>1 and base_angle is not None else None),
             'core_grid_phase':grid_phase[mirror],
+            **({'field_first':True} if index == 0 and getattr(args,'field_first',False) else {}),
+            **({'search_lookahead':True, 'has_next_pose': index+1<args.placement_attempts}
+               if getattr(args,'search_lookahead',False) else {}),
+            **({'retain_field':True} if index == 0 and getattr(args,'retain_field',False) else {}),
             **({'core_grid_resume':resume[mirror]} if resume.get(mirror) else {}),
             'optimize_matrix_gpio':args.optimize_matrix_gpio,'prepare_ordered_controller':args.native_staged,'complete_collector_matrix':args.native_staged,'process_profile':args.process_profile,'routing_quality':args.routing_quality,'generation_profile':STAGED_GENERATION_PROFILE if args.native_staged else 'native',
             **({'usb_max_length_nm':args.usb_max_length_nm} if hasattr(args,'usb_max_length_nm') else {}),
@@ -270,6 +304,9 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
             **({'coherent_via_banks':True} if getattr(args,'coherent_via_banks',False) else {}),
             **({'component_corridors':True} if getattr(args,'component_corridors',False) else {}),
             **({'unified_controller_plan':True} if getattr(args,'unified_controller_plan',False) else {})},attempt/'placement.log',timeout_s=args.placement_budget_s+20 if args.native_staged else 90)
+        if index == 0 and getattr(args,'field_first',False):
+            actual = result['core_face'] == 'F.Cu'
+            swapped, mirror = actual != mirror, actual
         (attempt/'placement.json').write_text(json.dumps(result,indent=2)+'\n')
         stats=result.get('search',{}).get('stats',{})
         retry = (args.routing_candidates==1 and stats.get('stop_reason')=='no_legal_samples'
@@ -330,14 +367,32 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
         if args.stop_after_placement:
             print('Controller access accepted; full routing not requested in this diagnostic invocation',file=sys.stderr,flush=True)
             raise SystemExit(0)
-        stage('route',[sys.executable,str(scripts/('route.py' if args.native_staged else 'route_legacy.py')),args.tools,'routed','layouts',fixture]+(['--routing-quality',args.routing_quality] if args.native_staged else [])+(['--joint-board','--editable-routing'] if args.joint_board else [])+(['--with-fanout'] if args.with_fanout else []),1800 if args.native_staged else 1000)
-    checks=json.loads((out/'routed/native-checks/summary.json').read_text())
-    if checks['erc']['severity'] or checks['drc']['severity'].get('error') or checks['drc']['schematic_parity']:
-        (out/'failure.json').write_text(json.dumps({'complete':False,'stage':'post-router native rules','checks':checks},indent=2)+'\n')
-        raise ValueError('Native post-router errors must be resolved before completion/firmware work')
-    stage('complete',[sys.executable,str(scripts/'complete.py'),args.tools,'routed','finished',fixture,'--budget-s',str(args.completion_budget_s),'--routing-quality',args.routing_quality]+(['--generation-profile',STAGED_GENERATION_PROFILE] if args.native_staged else [])+
+        route_command=[sys.executable,str(scripts/('route.py' if args.native_staged else 'route_legacy.py')),args.tools,'routed','layouts',fixture]+(['--routing-quality',args.routing_quality] if args.native_staged else [])+(['--joint-board','--editable-routing'] if args.joint_board else [])+(['--with-fanout'] if args.with_fanout else [])
+    finish_command=([sys.executable,str(scripts/'complete.py'),args.tools,'routed','finished',fixture,'--budget-s',str(args.completion_budget_s),'--routing-quality',args.routing_quality]+(['--generation-profile',STAGED_GENERATION_PROFILE] if args.native_staged else [])+
           (['--reflow-banks'] if args.native_staged and getattr(args,'coherent_via_banks',False)
-           and getattr(args,'matrix_style','standard')=='ordered' else []),args.completion_budget_s+180)
+           and getattr(args,'matrix_style','standard')=='ordered' else [])+
+          (['--fast-finish'] if args.native_staged and getattr(args,'fast_finish',False) else []))
+    finish_timeout=args.completion_budget_s+180
+    if args.routing_candidates == 1 and args.native_staged and getattr(args,'trial_fill',False):
+        route_command.append('--trial-fill')
+    if args.routing_candidates == 1 and args.native_staged and getattr(args,'search_lookahead',False):
+        route_command.append('--search-lookahead')
+    pipeline=nullcontext()
+    if args.routing_candidates==1 and args.native_staged and getattr(args,'fast_finish',False):
+        from smilepcb.stm32.overlap import EarlyFinish
+        route_command.append('--stage-finish')
+        pipeline=closing(EarlyFinish(out,finish_command,environment(),finish_timeout))
+    with pipeline as early:
+        if args.routing_candidates==1:
+            stage('route',route_command,1800 if args.native_staged else 1000,
+                  **({'on_wait':early.start_if_ready} if early else {}))
+        checks=json.loads((out/'routed/native-checks/summary.json').read_text())
+        if checks['erc']['severity'] or checks['drc']['severity'].get('error') or checks['drc']['schematic_parity']:
+            (out/'failure.json').write_text(json.dumps({'complete':False,'stage':'post-router native rules','checks':checks},indent=2)+'\n')
+            raise ValueError('Native post-router errors must be resolved before completion/firmware work')
+        promoted=early is not None and early.finish(history,started)
+    if not promoted:
+        stage('complete',finish_command,finish_timeout)
     result=json.loads((out/'finished/result.json').read_text())
     if args.native_staged and result.get('generation_profile')!=STAGED_GENERATION_PROFILE:
         raise ValueError('Completion generation profile differs from requested policy')

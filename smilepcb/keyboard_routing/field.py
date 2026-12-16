@@ -259,6 +259,8 @@ def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, de
     from .power import seed_plane_access
     from .field_policy import FieldPathPolicy
     from .safety import require_via_land_clearance
+    from .retained_field import active_field
+    retained=active_field(board)
     original=snapshot(board);protected=[];report={'rows':[],'columns':[]}
     width=board.GetDesignSettings().m_TrackMinWidth or 150000
     def rollback(keep):
@@ -275,7 +277,10 @@ def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, de
         launches=None if inventory is None else (deepcopy(inventory.ports),set(inventory.resolved),set(inventory.repair_reserved))
         try:
             domain=row_domain([d.GetPosition().y for d in pads],row_key_y[net],pitch)
-            row=_seed_straight_row(board,net,pads,row_layer=row_layer,domain=domain,deadline=deadline,pad_aligned=pad_aligned)
+            if retained is not None:
+                row=retained.group('rows',net,row_layer,deadline)
+            if row is None:
+                row=_seed_straight_row(board,net,pads,row_layer=row_layer,domain=domain,deadline=deadline,pad_aligned=pad_aligned)
             if not row['complete'] and time.monotonic()<deadline:
                 # The failed straight attempt has removed its copper. Its
                 # speculative source retirements must not enter a new world.
@@ -301,6 +306,14 @@ def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, de
         launches=None if inventory is None else (deepcopy(inventory.ports),set(inventory.resolved),set(inventory.repair_reserved))
         accepted_column=False
         try:
+            if retained is not None:
+                reused=retained.group('columns',net,column_layer,deadline)
+                if reused:
+                    protected.extend(reused['object_ids'])
+                    report['columns'].append(reused)
+                    accepted_column=True
+                    column_router=None
+                    continue
             access_pads=[d for d in pads if not d.IsOnLayer(column_layer)]
             # Empty access is a proven no-op. Any real access request may
             # append copper or refresh launches outside this router.

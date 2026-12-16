@@ -35,16 +35,42 @@ def extract_chains(board,*,eligible_nets,protected_ids,deadline,deferred_zone_id
  return [q for q in chains(rows,anchors) if len(q['path'])<=max_points and sum(math.dist(a,b) for a,b in zip(q['path'],q['path'][1:]))>=min_length_nm]
 
 
-def _joins_clear(board,path,face,net,ignored,items=None):
- for a,z in ((path[0],path[1]),(path[-1],path[-2])):
-  ray=(z[0]-a[0],z[1]-a[1])
-  for t in board.GetTracks() if items is None else items:
-   if t.GetClass()!='PCB_TRACK' or t.GetLayer()!=face or t.GetNetname()!=net or t.m_Uuid.AsString() in ignored:continue
-   u,v=(t.GetStart().x,t.GetStart().y),(t.GetEnd().x,t.GetEnd().y)
-   if a not in (u,v):continue
-   other=v if u==a else u
-   if sum(ray[i]*(other[i]-a[i]) for i in (0,1))>0:return False
- return True
+def _joins_clear(board, path, face, net, ignored, items=None, *, incumbent=None):
+    """Check both ends, including the turn into a retained straight segment."""
+    added_squares = 0
+    for end, inner in ((0, 1), (-1, -2)):
+        a, z = path[end], path[inner]
+        ray = (z[0] - a[0], z[1] - a[1])
+        incident = 0
+        new_square = False
+        for t in board.GetTracks() if items is None else items:
+            if (t.GetClass() != 'PCB_TRACK' or t.GetLayer() != face
+                    or t.GetNetname() != net or t.m_Uuid.AsString() in ignored):
+                continue
+            u, v = (t.GetStart().x, t.GetStart().y), (t.GetEnd().x, t.GetEnd().y)
+            if a not in (u, v):
+                continue
+            incident += 1
+            other = v if u == a else u
+            dx, dy = other[0] - a[0], other[1] - a[1]
+            dot = ray[0] * dx + ray[1] * dy
+            if dot > 0:
+                return False
+            if dot == 0 and incumbent is not None:
+                old = incumbent[inner]
+                new_square |= (old[0] - a[0]) * dx + (old[1] - a[1]) * dy < 0
+        # A T-junction can legitimately meet the trunk perpendicularly.
+        if incident == 1 and new_square:
+            added_squares += 1
+    if not added_squares:
+        return True
+
+    # A straight shortcut may remove an existing square dogleg. Count the
+    # whole rewrite including both joins before declining that improvement.
+    def squares(points):
+        return sum((a[0]-b[0])*(c[0]-b[0]) + (a[1]-b[1])*(c[1]-b[1]) == 0
+                   for a, b, c in zip(points, points[1:], points[2:]))
+    return added_squares + squares(path) <= squares(incumbent)
 
 
 def _outside_caps(a,b,caps):

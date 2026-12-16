@@ -154,15 +154,19 @@ def _prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,colle
             if try_batch(state['missing'], 90):
                 state = matrix_pad_state(board, nets, deadline)
                 grids = ()
+        from . import feeder_budget
+        prior_missing = None
         for resolution,step in enumerate(grids):
             for kind in ('rows','columns'):
                 if deadline-time.monotonic()<12:break
-                router=KeyboardRouter(board,deadline=min(deadline-10,time.monotonic()+25),compact=True,
+                watchdog=60 if feeder_budget.enabled() else 25
+                router=KeyboardRouter(board,deadline=min(deadline-10,time.monotonic()+watchdog),compact=True,
                                       track_width_nm=board.GetDesignSettings().m_TrackMinWidth or 150000)
                 # The current scoped inventory includes any accepted repair;
                 # never reinstall a pre-repair explicit terminal snapshot.
                 if router.launch_policy is not None:router.port_policy=router.launch_policy
                 router.grid_step=step;router.connection_budget_s=2 if step==500000 else 6;router.search_budget_s=router.connection_budget_s
+                feeder_budget.configure(router,step)
                 router.heuristic_weight=3;router.via_cost_nm=1000000;router.layer_change_heuristic_nm=0
                 router.routing_penalty=(lambda shape,layer,net,via:0 if via or layer==row_layer else 2*shape.GetTotalLength()) if step==500000 else None
                 tick=time.monotonic();count=route_components(board,router,set(phases[kind]),finer_grid_steps=grids[resolution+1:])
@@ -175,6 +179,10 @@ def _prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,colle
                                 'graph':router.graph_diagnostic})
             state=matrix_pad_state(board,nets,deadline)
             if not state['missing']:break
+            if fine_first and feeder_budget.stalled(prior_missing, state['missing']):
+                report['repair_scope'] = 'stalled_with_legal_alternative'
+                break
+            prior_missing = dict(state['missing'])
             if step==(125000 if fine_first else 500000):
                 # Backtracking needs the same finite stage window as forward
                 # search. Two fine-grid retries previously spent it all before

@@ -18,6 +18,10 @@ from .grid_search import search as grid_search
 from .local_router import LocalRouter, xy, vec
 
 
+class NoReflowCandidate(ValueError):
+    """The optional lateral pass found no candidate before editing copper."""
+
+
 def uid(t):
     return t.m_Uuid.AsString()
 
@@ -213,7 +217,7 @@ def local_options(board, mcu, bank, sign, reach, deadline, plane):
                     if not shift:
                         break
     if best is None:
-        raise ValueError('No intact lateral corridor')
+        raise NoReflowCandidate('No intact lateral corridor')
     return best[1:]
 
 
@@ -510,7 +514,7 @@ def _pick(board, chip, columns):
         if fragmented and median(q.first_turn for q in bank) < 3*step:
             eligible.append((fragmented, sign, bank))
     if not eligible:
-        raise ValueError("No fragmented shared bank to improve")
+        raise NoReflowCandidate("No fragmented shared bank to improve")
     _, sign, bank = max(eligible, key=lambda x: x[0])
     reach = min(unit + len(bank)*step,
                 min(sign*(q.end[1][0]-chip.GetPosition().x) for q in bank) - 2*step)

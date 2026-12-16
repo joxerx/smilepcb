@@ -1,5 +1,6 @@
 """STM32 recipe support: complete. Native checks are required."""
 import json,sys,shutil,time
+from functools import cache
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT))
 from smilepcb.stm32.context import workspace,input_directory,install_cancellation_handler,resolve_completion_profile
@@ -57,9 +58,32 @@ def call(operation,tag=None,**kw):
     history.append({'operation':operation,'tag':tag,'elapsed_s':time.perf_counter()-tick,'pad_group_gaps':data.get('pad_group_gaps'),'connections':data.get('connections')})
     print(tag,'gaps',data.get('pad_group_gaps'),'connections',data.get('connections'),flush=True)
     return data
-try:
+
+
+@cache
+def wait_for_route():
+    """Consume the parent's approval once, even when batch polish returns early."""
+    if '--await-native' not in sys.argv[5:]:
+        return None
+    from smilepcb.stm32.overlap import require_release
+    announce('Waiting for ordered route approval')
+    wait_start=time.perf_counter()
+    require_release(sys.stdin.buffer)
+    return time.perf_counter()-wait_start
+
+def verify_batch(path):
+    proof=call('verify',tag='batch-connectivity',board_override=path)
+    wait_for_route()
+    return proof
+
+def build_firmware():
+    wait=wait_for_route()
     announce('Clean QMK compilation with explicit fixture keycodes')
-    firmware=compile_qmk(project,out/'firmware',tools)
+    return compile_qmk(project,out/'firmware',tools),wait
+
+try:
+    if '--await-native' not in sys.argv[5:]:
+        firmware,waiting_s=build_firmware()
     tree=s.read(board);net_names={n[1]:n[2] for n in tree if s.tag(n)=='net' and len(n)>2}
     protected=[]
     for item in tree:
@@ -103,36 +127,60 @@ try:
     announce('Final native cleanup and full ERC/DRC')
     call('cleanup',protected_ids=protected)
     independent=call('verify',tag='final-connectivity')
-    checks=rule_checks(project,out/'final-checks','keyboard',timeout_s=240,deadline=deadline)
-    for index in range(8):
-        report=json.loads((out/('final-checks' if index==0 else 'reported-tail-checks-'+str(index-1))/'drc.json').read_text())
-        findings=report['violations']
-        if not tail_cleanup_eligible(independent,checks,report,generated_copper_inventory(board),protected):break
-        call('prune_reported_tails',tag='reported-tails-'+str(index),findings=findings,protected_ids=protected)
-        call('cleanup',tag='reported-tail-cascade-'+str(index),protected_ids=protected)
-        independent=call('verify',tag='reported-tail-connectivity-'+str(index))
-        if independent['pad_group_gaps']:raise ValueError('Reported-tail cleanup changed connectivity')
-        checks=rule_checks(project,out/('reported-tail-checks-'+str(index)),'keyboard',timeout_s=240,deadline=deadline)
-    require_clean_rules(checks)
-    if independent['pad_group_gaps']:raise ValueError('Cleanup left pad-group gaps')
-    bank_status = None
-    if '--reflow-banks' in sys.argv[5:]:
-        from smilepcb.stm32.bank_finish import finish
-        announce('Reflow lateral controller bank and qualify saved copy')
-        independent, checks, bank_status = finish(
-            project, out, independent, checks, protected=protected, deadline=deadline,
-            verify=lambda path: call('verify', tag='bank-connectivity', board_override=path))
-        (out/'bank-result.json').write_text(json.dumps(bank_status,indent=2)+'\n')
-        print('Bank reflow', bank_status, flush=True)
-    if profile == 'dsn-process-v2':
-        from smilepcb.stm32.bank_finish import finish
-        announce('Simplify generated corners and qualify saved copy')
-        independent, checks, corner_status = finish(
-            project, out, independent, checks, protected=protected, deadline=deadline, tidy=True,
-            verify=lambda path: call('verify', tag='corner-connectivity', board_override=path))
-        (out/'corner-result.json').write_text(json.dumps(corner_status,indent=2)+'\n')
-        print('Corner cleanup', corner_status.get('reason', len(corner_status.get('rewrites', ()))), flush=True)
+    fast = None
+    if profile == 'dsn-process-v2' and '--fast-finish' in sys.argv[5:]:
+        from smilepcb.stm32.fast_finish import attempt
+        announce('Batch endpoint cleanup and polish on a candidate copy')
+        fast = attempt(project, out, independent, protected=protected, deadline=deadline,
+                       reflow='--reflow-banks' in sys.argv[5:],
+                       verify=verify_batch)
+        (out/'fast-result.json').write_text(json.dumps(fast,indent=2)+'\n')
+        print('Batch finish', fast.get('reason', 'accepted'), flush=True)
+    # A rejected fast attempt can return before the batch verification hook.
+    if firmware is None:
+        firmware,waiting_s=build_firmware()
+    if fast and fast['accepted']:
+        independent, checks = fast['independent'], fast['checks']
+        bank_status = fast['stages'].get('bank')
+        corner_status = fast['stages']['corners']
+        for name, status in (('bank',bank_status),('corner',corner_status)):
+            if status is not None:
+                (out/(name+'-result.json')).write_text(json.dumps(status,indent=2)+'\n')
+    else:
+        checks=rule_checks(project,out/'final-checks','keyboard',timeout_s=240,deadline=deadline)
+        for index in range(8):
+            report=json.loads((out/('final-checks' if index==0 else 'reported-tail-checks-'+str(index-1))/'drc.json').read_text())
+            findings=report['violations']
+            if not tail_cleanup_eligible(independent,checks,report,generated_copper_inventory(board),protected):break
+            call('prune_reported_tails',tag='reported-tails-'+str(index),findings=findings,protected_ids=protected)
+            call('cleanup',tag='reported-tail-cascade-'+str(index),protected_ids=protected)
+            independent=call('verify',tag='reported-tail-connectivity-'+str(index))
+            if independent['pad_group_gaps']:raise ValueError('Reported-tail cleanup changed connectivity')
+            checks=rule_checks(project,out/('reported-tail-checks-'+str(index)),'keyboard',timeout_s=240,deadline=deadline)
+        require_clean_rules(checks)
+        if independent['pad_group_gaps']:raise ValueError('Cleanup left pad-group gaps')
+        bank_status = None
+        if '--reflow-banks' in sys.argv[5:]:
+            from smilepcb.stm32.bank_finish import finish
+            announce('Reflow lateral controller bank and qualify saved copy')
+            independent, checks, bank_status = finish(
+                project, out, independent, checks, protected=protected, deadline=deadline,
+                verify=lambda path: call('verify', tag='bank-connectivity', board_override=path))
+            (out/'bank-result.json').write_text(json.dumps(bank_status,indent=2)+'\n')
+            print('Bank reflow', bank_status, flush=True)
+        if profile == 'dsn-process-v2':
+            from smilepcb.stm32.bank_finish import finish
+            announce('Simplify generated corners and qualify saved copy')
+            independent, checks, corner_status = finish(
+                project, out, independent, checks, protected=protected, deadline=deadline, tidy=True,
+                verify=lambda path: call('verify', tag='corner-connectivity', board_override=path))
+            (out/'corner-result.json').write_text(json.dumps(corner_status,indent=2)+'\n')
+            print('Corner cleanup', corner_status.get('reason', len(corner_status.get('rewrites', ()))), flush=True)
     result={'complete':True,'fixture':sys.argv[4],'routing_quality':quality,'generation_profile':profile,'upstream_generation_profile':upstream_profile,'independent':independent,'native_checks':checks,'firmware':firmware,'history':history,'elapsed_s':time.perf_counter()-started,'output_hashes':file_hashes(project),'hardware_tested':False}
+    if waiting_s is not None:
+        result['route_wait_s']=waiting_s
+    if fast is not None:
+        result['fast_finish'] = {k:v for k,v in fast.items() if k not in ('independent','checks','stages')}
     if bank_status is not None:
         result['bank_reflow'] = bank_status
     if profile == 'dsn-process-v2':

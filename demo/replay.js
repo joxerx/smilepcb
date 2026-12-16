@@ -6,19 +6,18 @@ const canvas = $('#board');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 const names = { compact68: 'Compact68', ansi61: 'ANSI61' };
 const stages = [
-  ['Layout', 'The KLE layout defines the key positions. A companion file maps the matrix and LEDs.'],
+  ['Layout', 'The KLE layout defines the key positions. The config supplies keycodes and enables per-key RGB.'],
   ['Placement', 'The switches, LEDs and STM32 are in place. Local power and the USB pair are routed.'],
   ['Matrix', 'Rows and columns connect to the controller. Local LED connections are already in place.'],
   ['RGB', 'The router connects the RGB chain and its power rails across the board.'],
-  ['Cleanup', 'The cleanup pass removes redundant copper and trims unused connections.'],
-  ['Fanout', 'The router groups column traces and simplifies bends. Compare the STM32 area with Cleanup.']
+  ['Fanout', 'The router trims unused copper and aligns matching turns. Compare the STM32 area with the RGB step.']
 ];
 const last = stages.length - 1;
 const netNames = { columns: 'Columns', rows: 'Rows', rgb: 'RGB', power: 'Power', usb: 'USB', ground: 'GND', local: 'Other' };
 const params = new URLSearchParams(location.search);
 const state = {
   board: Object.hasOwn(names, params.get('board')) ? params.get('board') : 'compact68',
-  stage: /^[0-5]$/.test(params.get('stage')) ? Number(params.get('stage')) : last,
+  stage: /^[0-4]$/.test(params.get('stage')) ? Number(params.get('stage')) : last,
   face: ['F','B'].includes(params.get('layer')) ? params.get('layer') : 'both',
   focus: params.get('view') === 'mcu', net: null, center: [0, 0], zoom: 1
 };
