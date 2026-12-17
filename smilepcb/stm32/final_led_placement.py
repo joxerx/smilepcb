@@ -20,6 +20,7 @@ def orient_final_led_chain(board,cfg,lookup,*,p,deadline,data_offsets,lead_nm=No
     rebuild its placement obstacles and admit the resulting native geometry.
     """
     order=cfg['layout']['rgb_order']
+    tilts={key['id']:key.get('angle_deg',0) for key in cfg['layout'].get('keys',())}
     if not order:return []
     parts={part['ref']:part for part in cfg['parts']}
     footprints={key:lookup['LED'+str(key)] for key in order}
@@ -33,14 +34,14 @@ def orient_final_led_chain(board,cfg,lookup,*,p,deadline,data_offsets,lead_nm=No
         centre=positions[key]=position(f)
         pads={pad.GetNumber():pad for pad in f.Pads() if pad.GetNumber()}
         actual=tuple(tuple(position(pads[number])[i]-centre[i] for i in (0,1)) for number in ('3','2'))
-        matches=[angle for angle in (0,180) if actual==tuple(posed_offset(q,side,angle) for q in offsets)]
+        matches=[angle for angle in (0,180) if actual==tuple(posed_offset(q,side,angle,tilts.get(key,0)) for q in offsets)]
         if len(matches)!=1:raise ValueError('Unexpected native LED data-pad geometry')
         current[key]=matches[0]
     if lead_nm is None:
         driver=lookup['R_RGB']
         lead_nm=position(next(pad for pad in driver.Pads() if pad.GetNumber()=='2'))
     lead=lead_nm
-    rotations=chain_rotations(order,positions,offsets,side=side,lead_nm=lead)
+    rotations=chain_rotations(order,positions,offsets,side=side,lead_nm=lead,tilts=tilts)
     if time.monotonic()>=deadline:raise TimeoutError('Final LED placement budget exhausted')
     for key,f in footprints.items():
         delta=rotations[key]-current[key]
@@ -59,11 +60,15 @@ def capture_led_mounts(lookup,order,*,p):
     result={}
     for key in order:
         original=lookup['LED'+str(key)]
-        alternate=p.Cast_to_FOOTPRINT(original.Duplicate(False))
-        alternate.Rotate(alternate.GetPosition(),p.EDA_ANGLE(180,p.DEGREES_T))
         layers={}
         for layer in (p.F_Cu,p.B_Cu):
-            poses=[p.SHAPE_POLY_SET(f.GetCourtyard(layer)) for f in (original,alternate)]
+            # KiCad rotates the materialized courtyard in integer board coordinates.
+            # Rebuilding it from a duplicate rounds tilted vertices a second time.
+            pose=p.SHAPE_POLY_SET(original.GetCourtyard(layer))
+            flipped=p.SHAPE_POLY_SET(pose)
+            if flipped.OutlineCount():
+                flipped.Rotate(p.EDA_ANGLE(180,p.DEGREES_T),original.GetPosition())
+            poses=[pose,flipped]
             envelope=p.SHAPE_POLY_SET(poses[0]);envelope.BooleanAdd(poses[1])
             layers[layer]={'poses':poses,'envelope':envelope}
         result[original.m_Uuid.AsString()]=layers

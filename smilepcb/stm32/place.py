@@ -4,6 +4,7 @@ from pathlib import Path
 ROOT=Path(__file__).resolve().parents[2];sys.path.insert(0,str(ROOT))
 from smilepcb import native_worker as w
 from smilepcb.keyboard_native import place_diodes
+from smilepcb.key_pose import led_site,aperture_point,canonicalize_pads
 from smilepcb.keyboard_routing.safety import require_via_land_clearance
 from smilepcb.keyboard_routing.controller_access import route_controller_access
 from smilepcb.keyboard_placement import rgb_chain,support_signal_preference
@@ -77,6 +78,7 @@ def loaded(part):
  f.SetPosition(w.point(part['pcb']));board.Add(f)
  if part['side']=='B.Cu':f.Flip(f.GetPosition(),p.FLIP_DIRECTION_LEFT_RIGHT)
  if part.get('rotation'):f.Rotate(f.GetPosition(),p.EDA_ANGLE(part['rotation'],p.DEGREES_T))
+ if part.get('rotation', 0) % 90:canonicalize_pads(f)
  f.Reference().SetVisible(False);f.Value().SetVisible(False)
  return f
 for part in cfg['parts']:
@@ -89,8 +91,8 @@ def add_outlines():
  if cfg['layout']['rgb']:
   cutout=p.FootprintLoad(str(project/'KeyboardParts.pretty'),'MINI_E_CUTOUT')
   for key in cfg['layout']['keys']:
-   x,y=key['center_mm'];anchor=w.point((x,y+5.08));sign=-1 if key['matrix'][0]%2==0 else 1
-   def transformed(v):return vector(sign*v.x+anchor.x,sign*v.y+anchor.y)
+   anchor=w.point(led_site(key))
+   def transformed(v):return vector(*aperture_point(key,v,anchor))
    for item in cutout.GraphicalItems():
     if item.GetLayer()!=p.Edge_Cuts:continue
     edge=p.PCB_SHAPE(board);edge.SetShape(item.GetShape())

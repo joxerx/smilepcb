@@ -61,6 +61,7 @@ def fixture(side):
     cfg={'layout':{'keys':[{'id':i,'center_mm':[i*20,9.92],'matrix':[0,i-1]} for i in range(1,4)],'rgb':True,'rgb_order':[1,2,3],'size_mm':[80,30]},'parts':parts,'qmk':{'rgb_matrix':{'layout':[]}}}
     region=p.SHAPE_POLY_SET();assert board.GetBoardPolygonOutlines(region,False)
     env=dict(p=p,time=time,project=out,board=board,cfg=cfg,net=net,nets=nets,rgb_chain=rgb_chain,removed=set(),parts=[],width=80000000,height=30000000,
+             Path=Path,controls={'assembly_only':False},request={},
              stop=time.monotonic()+5,rules=board.GetDesignSettings(),board_region=region,outline=(-10000000,-10000000,90000000,40000000),cells={},cell=10000000,edge_shapes=edge_shapes,aperture_owners=aperture_owners)
     exec(setup,env)
     return env
@@ -71,6 +72,30 @@ def edges(board):
                   for e in board.GetDrawings() if isinstance(e,p.PCB_SHAPE) and e.GetLayer()==p.Edge_Cuts)
 
 report={}
+from smilepcb.key_pose import canonicalize_pads
+angled = p.BOARD()
+for i, angle in enumerate((173, -173, 151.5, 147)):
+    sw = p.FootprintLoad(str(folder),'MX_HS')
+    sw.SetReference('SW'+str(i+1))
+    sw.SetUuid(p.KIID())
+    for pad in sw.Pads():pad.SetUuid(p.KIID())
+    sw.SetPosition(p.VECTOR2I(20000000*(i+1),15000000))
+    angled.Add(sw)
+    sw.Rotate(sw.GetPosition(),p.EDA_ANGLE(angle,p.DEGREES_T))
+    canonicalize_pads(sw)
+angles_path=str(out/'angled.kicad_pcb')
+assert p.SaveBoard(angles_path,angled)
+report['angled_round_trip']=snapshot(angled)==snapshot(p.LoadBoard(angles_path))
+from smilepcb.stm32.final_led_placement import capture_led_mounts,same_courtyard
+for tilt in (7, -17, 26.5):
+    led=p.FootprintLoad(str(folder),'MINI_E')
+    led.SetPosition(p.VECTOR2I(31415926,27182818))
+    led.Rotate(led.GetPosition(),p.EDA_ANGLE(tilt,p.DEGREES_T))
+    poses=capture_led_mounts({'LED1':led},[1],p=p)[led.m_Uuid.AsString()][p.F_Cu]['poses']
+    led.Rotate(led.GetPosition(),p.EDA_ANGLE(180,p.DEGREES_T))
+    assert poses[1].OutlineCount() and same_courtyard(led.GetCourtyard(p.F_Cu),poses[1],p=p)
+    led.Move(p.VECTOR2I(1,0))
+    assert not same_courtyard(led.GetCourtyard(p.F_Cu),poses[1],p=p)
 for side in ('F.Cu','B.Cu'):
     env=fixture(side);board=env['board'];before=snapshot(board);edges_before=edges(board)
     try:exec(final,env)
@@ -158,6 +183,7 @@ full=compile(ast.fix_missing_locations(ast.Module(body=[*accepted.body,*tree.bod
 cfg=json.loads((out/'st40-model.json').read_text());original_order=list(cfg['layout']['rgb_order']);original_qmk=deepcopy(cfg['qmk'])
 board=p.BOARD();apply_native_rules(board,COMPACT_VIAS)
 env=dict(p=p,w=w,board=board,project=out,cfg=cfg,nets={},aperture_owners={},time=time,json=json,
+         Path=Path,controls={'assembly_only':False},
          removed=set(),parts=[],width=round(cfg['layout']['size_mm'][0]*1e6),height=round(cfg['layout']['size_mm'][1]*1e6),
          stop=time.monotonic()+5,started=time.monotonic(),request={},result={'stage':'placement','status':'incomplete'},
          source=board,require_via_land_clearance=require_via_land_clearance)

@@ -2,6 +2,30 @@
 import time
 from .local_router import LocalRouter,xy,distance
 from .power import seed_plane_access
+from ..cell_paths import cell_paths
+
+
+def _tilted_link(router, source, target, angle):
+    """Try local key directions through the same admission checks as A*."""
+    from .grid_search import valid_plan
+    net = source.GetNetname()
+    if not net or net != target.GetNetname():
+        return False
+    try:
+        a, start = router.endpoints(source, xy(target.GetPosition()))
+        b, end = router.endpoints(target, a)
+    except TimeoutError:
+        return False
+    if not router._candidate_source_refresh(net):
+        return False
+    for layer in sorted(set(start) & set(end)):
+        for path in cell_paths(a, b, angle):
+            if router.expired():
+                return False
+            if valid_plan(router, [(layer, path)], [], net):
+                router.add_path(path, layer, net)
+                return True
+    return False
 
 
 def connect_key_modules(board,cfg,*,budget_s=45,via_to_smd_clearance_nm=0,deadline=None):
@@ -30,7 +54,10 @@ def connect_key_modules(board,cfg,*,budget_s=45,via_to_smd_clearance_nm=0,deadli
             for _,_,_,x,y in ([] if connected else choices):
                 if time.monotonic()>=stop:break
                 router.deadline=min(stop,time.monotonic()+.25)
-                if router.connect(x,y):connected=True;break
+                angle = key.get('angle_deg', 0)
+                if (angle and _tilted_link(router, x, y, angle)) or router.connect(x, y):
+                    connected = True
+                    break
             report.append({'key':key['id'],'from':[a,na],'to':[b,nb],'connected':connected})
     access=seed_plane_access(board,returns,deadline=stop,via_to_smd_clearance_nm=via_to_smd_clearance_nm)
     planes=set(cfg.get('plane_nets',()))

@@ -75,7 +75,8 @@ Use a complete, strict KLE JSON array from KLE or KLE-ng. A raw editor
 fragment, a VIA definition or a QMK keymap is a different format. The parser
 accepts up to 128 keys within 32u by 10u, subject to the available GPIOs.
 Supported widths are 1, 1.25, 1.5, 1.75, 2, 2.25, 2.75, 3 and 6.25u.
-Tall keys must be 1u by 2u. Rotations, compound keys such as ISO Enter,
+Tall keys must be 1u by 2u. The STM32 workflow accepts
+[rotated clusters](#rotated-clusters). Compound keys such as ISO Enter
 and overlapping layout options are rejected.
 
 Omit `--config` to generate a starter
@@ -134,6 +135,34 @@ hardware. The example command above reproduces the RGB profile on ANSI61
 and Compact68. The USB length cap is disabled for this profile. Omit
 `--usb-max-length-mm none` for the default 20 mm limit.
 
+### Rotated clusters
+
+Since 1.4.0, `smilepcb infer-config` and `smilepcb build` accept KLE rotation
+properties in the first object of a row. Positive `r` turns clockwise in
+degrees. `rx` and `ry` locate the rotation center in key units. Later rows
+inherit the angle and origin until changed. An origin change resets the
+cursor before the row offsets apply.
+
+Try this small input with `smilepcb infer-config --kle tilt.json --rgb`
+to inspect the key assignments. It illustrates the syntax only.
+
+```json
+[[{"r":7,"rx":3,"ry":1},"A","B"],["C","D"]]
+```
+
+For rotated layouts the generator groups top edges into one-key bands
+before rotation, then orders each electrical row by physical X. Multiple
+KLE rows can therefore describe one electrical row. Labels such as `0,2`
+do not assign matrix coordinates. Check the inferred keycodes and replace
+`KC_NO` entries in `keyboard.json` before using the firmware.
+
+The full rotated outline of each key must fit the board envelope. The
+workflow builds a single rectangular board with one controller. Key
+spacing, room for the controller and available GPIOs still limit routing.
+For tight staggered layouts, try the ordered command above without
+`--field-first`, `--retain-field` and `--search-lookahead` to place the
+controller before routing the key field.
+
 ### Faster ordered builds in 1.3.0
 
 The example command enables five CLI options. Omit all five to use the
@@ -182,6 +211,13 @@ assigns GPIOs, checks USB and builds the matrix before adding RGB and power.
 The example allows four placement attempts with a 600-second placement
 budget each. Standard defaults allow eight attempts at 220 seconds each.
 A failed attempt can reject a pose when a controller pin has no exit.
+
+Placement and routing use elapsed time. Individual steps, including the
+field draft and USB search, can time out before the overall placement
+budget expires. If a previously working layout reports a timeout, retry
+one build at a time in a foreground terminal with the same options and
+a fresh output directory. Review the placement attempts in the build
+output before changing geometry or pin assignments.
 
 Every numbered matrix terminal and MCU alias is mandatory. Cleanup and native
 connectivity precede the fixed receipt. Composition can rebind only declared

@@ -59,7 +59,14 @@ def search_boundary(router,starts,bounds,net,*,continuation_nm=500000,continuati
     return _search(router,starts,(),net,boundary=(tuple(bounds),continuation_nm,width))
 
 
-def _search(router,starts,targets,net,*,boundary=None):
+def plan_path(router, a, b, layer, target_layer, net):
+    """Return a checked single-pair candidate without installing any copper."""
+    if _search(router, [(a, layer)], [(b, target_layer)], net, preview=True):
+        return router.last_plan['legs'], router.last_plan['vias']
+    return None
+
+
+def _search(router,starts,targets,net,*,boundary=None,preview=False):
     if not starts or len(starts)>128 or len(targets)>128 or boundary is None and not targets:
         raise ValueError('Expected bounded component terminals')
     quality=getattr(router,'quality',current_quality())
@@ -339,6 +346,8 @@ def _search(router,starts,targets,net,*,boundary=None):
         return False
     router.last_search['reason']='connected'
     router.last_plan={'legs':legs,'vias':vias,'exit_nm':b,'exit_layer':legs[-1][0]}
+    if preview:
+        return bool(vias) or any(len(points)>1 for _,points in legs)
     mark=len(router.added)
     for layer,points in legs:router.add_path(points,layer,net)
     for point in vias:router.add_via(point,net)

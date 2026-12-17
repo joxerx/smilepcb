@@ -5,7 +5,7 @@ backend-path = ["."]
 
 [project]
 name = "smilepcb"
-version = "1.3.0"
+version = "1.4.0"
 description = "Experimental keyboard PCB automation with KiCad and QMK"
 readme = "README.md"
 license = "MIT AND CERN-OHL-P-2.0 AND CC-BY-SA-4.0"

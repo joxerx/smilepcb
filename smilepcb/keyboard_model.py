@@ -6,6 +6,7 @@ from . import schematic as s
 from .circuit import part
 from .keyboard_placement import controller_origin,rgb_chain
 from .led_orientation import chain_rotations,data_offsets_nm
+from .key_pose import local,led_site
 
 NAME = 'keyboard'
 SW_SYMBOL = 'KeyboardParts:MX_HS'
@@ -103,35 +104,40 @@ def design(layout, *, controller_origin_mm=None):
         layout['rgb_order'],rgb_routing=rgb_chain(layout,source)
     led_rotations={}
     if layout['rgb']:
-        positions={key['id']:(round(key['center_mm'][0]*1000000),round((key['center_mm'][1]+5.08)*1000000)) for key in layout['keys']}
+        positions={key['id']:tuple(round(x*1e6) for x in led_site(key)) for key in layout['keys']}
         led_rotations=chain_rotations(layout['rgb_order'],positions,data_offsets_nm(),
-            side='B.Cu',lead_nm=tuple(round(value*1000000) for value in source))
+            side='B.Cu',lead_nm=tuple(round(value*1000000) for value in source),
+            tilts={key['id']:key.get('angle_deg',0) for key in layout['keys']})
     led_index = {key: index for index, key in enumerate(layout['rgb_order'])}
     for key in layout['keys']:
         i = key['id']; r,c = key['matrix']; x,y = key['center_mm']; width,height = key['size_u']
+        angle = -key.get('angle_deg', 0)
         add('SW'+str(i),SW_SYMBOL,'KeyboardParts:MX_HS',{'1':'COL'+str(c),'2':'KEY'+str(i)},
-            (x,y), 'MX hot-swap',side='B.Cu',region='matrix')
+            (x,y), 'MX hot-swap',side='B.Cu',rotation=angle,region='matrix')
         add('D'+str(i),'Device:D','Diode_SMD:D_SOD-123',{'1':'ROW'+str(r),'2':'KEY'+str(i)},
-            (x+4,y-9),'1N4148W',side='B.Cu',region='matrix')
+            local(key,4,-9),'1N4148W',side='B.Cu',rotation=angle,region='matrix')
         if width >= 2 or height == 2:
             size = {3: '3.00', 6.25: '6.25', 7: '7.00'}.get(width, '2.00')
             side, rotation = ('B.Cu', 180) if width == 3 else ('F.Cu', 90 if height == 2 else 0)
             add('STAB'+str(i),'Mechanical:MountingHole','KeyboardParts:STAB_'+size,
-                {},(x,y),'MX PCB stabilizer',side=side,rotation=rotation,region='mechanical')
+                {},(x,y),'MX PCB stabilizer',side=side,rotation=rotation+angle,region='mechanical')
         if layout['rgb']:
             index = led_index[i]
             add('LED'+str(i),LED_SYMBOL,'KeyboardParts:MINI_E',
                 {'1':'+5V_RGB','2':'RGB_'+str(index+1) if index<count-1 else 'NC_RGB_END',
-                 '3':'RGB_'+str(index),'4':'GND'},(x,y+5.08),'SK6812MINI-E Rev02',
-                side='B.Cu',rotation=led_rotations[i],no_connect=['2'] if index==count-1 else None,region='rgb')
+                 '3':'RGB_'+str(index),'4':'GND'},led_site(key),'SK6812MINI-E Rev02',
+                side='B.Cu',rotation=led_rotations[i]+angle,no_connect=['2'] if index==count-1 else None,region='rgb')
             add('C_LED'+str(i),'Device:C','Capacitor_SMD:C_0603_1608Metric',
-                {'1':'+5V_RGB','2':'GND'},(x+5.8,y+5.08),'100nF',side='B.Cu',region='rgb')
+                {'1':'+5V_RGB','2':'GND'},local(key,5.8,5.08),'100nF',side='B.Cu',rotation=angle,region='rgb')
     qmk = {'keyboard_name':layout['name'],'manufacturer':'SmilePCB','maintainer':'joxerx',
            'processor':'STM32F072','bootloader':'stm32-dfu','diode_direction':'COL2ROW',
            'matrix_pins':{group:layout['gpio'][group] for group in ('rows','cols')},
            'usb':{'vid':'0xFEED','pid':'0x0001','device_version':'0.0.1','max_power':500},
            'layouts':{'LAYOUT':{'layout':[{'matrix':k['matrix'],'x':k['position_u'][0],'y':k['position_u'][1],
                                          'w':k['size_u'][0],'h':k['size_u'][1]} for k in layout['keys']]}}}
+    for item,key in zip(qmk['layouts']['LAYOUT']['layout'], layout['keys']):
+        if key.get('angle_deg'):
+            item.update(r=key['angle_deg'],rx=item['x']+item['w']/2,ry=item['y']+item['h']/2)
     if layout['rgb']:
         by_id = {k['id']:k for k in layout['keys']}
         qmk.update(features={'rgb_matrix':True},ws2812={'pin':'B8','driver':'bitbang'},

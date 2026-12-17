@@ -8,6 +8,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from smilepcb import native_worker as w
 from smilepcb import routing_native
 from smilepcb.keyboard_placement import controller_origin
+from smilepcb.key_pose import led_site,aperture_point,local,canonicalize_pads
 p = w.p
 
 
@@ -50,10 +51,10 @@ def place_diodes(board, cfg):
         candidates.sort(key=lambda xy:math.dist(xy,(4,-9)))
         selected = None
         legacy_angle = fp.GetOrientationDegrees()
-        oriented = [(dx, dy, 90 if dy < 0 else -90) for dx, dy in candidates] if ordered else []
+        oriented = [(dx, dy, (90 if dy < 0 else -90)-key.get('angle_deg',0)) for dx, dy in candidates] if ordered else []
         for dx,dy,angle in [*oriented, *((dx, dy, legacy_angle) for dx, dy in candidates)]:
             fp.SetOrientationDegrees(angle)
-            xy = [key['center_mm'][0]+dx,key['center_mm'][1]+dy]
+            xy = list(local(key,dx,dy))
             if not (-.5<=xy[0]<=cfg['layout']['size_mm'][0]+.5 and -.5<=xy[1]<=cfg['layout']['size_mm'][1]+.5): continue
             fp.SetPosition(w.point(xy))
             court = fp.GetCourtyard(p.B_Cu)
@@ -117,6 +118,7 @@ def create(request):
         fp.SetPosition(w.point(xy)); board.Add(fp)
         if part['side'] == 'B.Cu': fp.Flip(fp.GetPosition(),p.FLIP_DIRECTION_LEFT_RIGHT)
         if part.get('rotation'): fp.Rotate(fp.GetPosition(),p.EDA_ANGLE(part['rotation'],p.DEGREES_T))
+        canonicalize_pads(fp)
         path = p.KIID_PATH()
         for value in request['paths'][ref].split('/'):
             if value: path.push_back(p.KIID(value))
@@ -133,9 +135,8 @@ def create(request):
     if cfg['layout']['rgb']:
         source = p.FootprintLoad(str(project/'KeyboardParts.pretty'),'MINI_E_CUTOUT')
         for key in cfg['layout']['keys']:
-            x,y = key['center_mm']; origin_led = w.point((x,y+5.08))
-            sign = -1 if key['matrix'][0]%2==0 else 1
-            def transform(pos): return p.VECTOR2I(sign*pos.x+origin_led.x,sign*pos.y+origin_led.y)
+            origin_led = w.point(led_site(key))
+            def transform(pos): return p.VECTOR2I(*aperture_point(key,pos,origin_led))
             for item in source.GraphicalItems():
                 if item.GetLayer()!=p.Edge_Cuts: continue
                 edge = p.PCB_SHAPE(board); edge.SetShape(item.GetShape())
@@ -688,8 +689,7 @@ def _run(request,*,preflight_elapsed_s=0):
             expected=w.point(key['center_mm'])
             if by_ref['SW'+str(key['id'])].GetPosition()!=expected:raise ValueError('Native switch centre differs from KLE')
             if cfg['layout']['rgb']:
-                x,y=key['center_mm']
-                if by_ref['LED'+str(key['id'])].GetPosition()!=w.point((x,y+5.08)):
+                if by_ref['LED'+str(key['id'])].GetPosition()!=w.point(led_site(key)):
                     raise ValueError('Native LED centre differs from its key recipe')
         from smilepcb.keyboard_routing.safety import require_via_land_clearance
         land_checks=require_via_land_clearance(board,deadline=time.monotonic()+10)

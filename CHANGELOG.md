@@ -2,6 +2,20 @@
 
 Changes are recorded here and on the GitHub Releases page.
 
+## 1.4.0 (2026-12-17)
+
+- Support KLE rotation clusters in the STM32 workflow. Put `r`, `rx` and
+  `ry` at the start of a row. Switches, stabilizers, diode placement and
+  per-key RGB follow the key geometry.
+- Group staggered keys into electrical rows independently of KLE cursor
+  movements. Keep keycodes in serialized key order and check for overlap
+  using the rotated key outlines.
+- Allow longer searches across wider gaps in tilted rows within the same
+  overall deadline. Existing build profiles and defaults are unchanged.
+- Refresh the [ANSI61 and Compact68 RGB checks](docs/qualification/1.4.0.json)
+  and interactive demo. See [rotated clusters](docs/workflows/stm32.md#rotated-clusters)
+  for syntax, keymap review and limits.
+
 ## 1.3.0 (2026-12-16)
 
 - Add opt-in CLI flags for faster ordered builds. Draft the matrix before

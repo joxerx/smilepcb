@@ -18,24 +18,29 @@ def data_offsets_nm():
                  for number in ('3','2'))
 
 
-def posed_offset(offset,side,rotation):
+def posed_offset(offset,side,rotation,tilt=0):
     """Match native LEFT_RIGHT backside flip followed by recipe rotation."""
     if side not in ('F.Cu','B.Cu') or rotation not in (0,180):
         raise ValueError('LED pose requires a copper face and zero/180 rotation')
     x,y=offset
     if side=='B.Cu':x=-x
+    if tilt:
+        from .key_pose import turn
+        x,y=map(round,turn(x,y,tilt))
     return (x,y) if rotation==0 else (-x,-y)
 
 
-def chain_rotations(order,positions_nm,data_offsets,*,side='B.Cu',lead_nm=None):
+def chain_rotations(order,positions_nm,data_offsets,*,side='B.Cu',lead_nm=None,tilts=None):
     """Choose two-state poses for one open chain; never reconnect its cut."""
     order=list(order)
     if len(set(order))!=len(order) or set(order)!=set(positions_nm):
         raise ValueError('LED chain must visit each physical site exactly once')
-    offsets={angle:tuple(posed_offset(q,side,angle) for q in data_offsets) for angle in (0,180)}
+    tilts = tilts or {}
+    offsets={(tilt,angle):tuple(posed_offset(q,side,angle,tilt) for q in data_offsets)
+             for tilt in set(tilts.values()) | {0} for angle in (0,180)}
     if not order:return {}
     def terminal(key,angle,pin):
-        return tuple(positions_nm[key][i]+offsets[angle][pin][i] for i in (0,1))
+        return tuple(positions_nm[key][i]+offsets[tilts.get(key,0),angle][pin][i] for i in (0,1))
     states={angle:(math.dist(lead_nm,terminal(order[0],angle,0)) if lead_nm is not None else 0,(angle,))
             for angle in (0,180)}
     for previous,current in zip(order,order[1:]):

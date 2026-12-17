@@ -13,7 +13,7 @@ MX hot-swap switches and optional SK6812MINI-E per-key RGB.
 
 [![Explore the routing replay with both copper layers visible](docs/images/routing-replay.png)](https://joxerx.github.io/smilepcb/?play=1)
 
-Step through a KLE layout and four saved PCB states from each 1.3.0 build.
+Step through a KLE layout and four saved PCB states from each 1.4.0 build.
 Switch layers, isolate a trace group or zoom in on the STM32. The animation
 reveals changes between saved states. It runs in your browser without
 installing KiCad or starting a new build.
@@ -23,29 +23,30 @@ Toggle **RGB** and **Fanout** to inspect the column traces on the right.
 Both layers use front coordinates. Colors identify signal groups.
 
 The **ordered matrix** profile groups adjacent STM32 column pins into parallel
-lanes. In 1.3.0 you can route the key field before choosing the controller
+lanes. You can route the key field before choosing the controller
 position and reuse connections that clear the final components.
 The [example command](#build-from-kle) enables these options.
 The standard profile remains the default. See the [routing guide](docs/reference-style-routing.md).
 
-[Compare the STM32 bundles side by side](docs/qualification/1.3.0-bundles.png)
+[Compare the STM32 bundles side by side](docs/qualification/1.4.0-bundles.png)
 
 ### Two builds from KLE
 
-The [qualification report](docs/qualification/1.3.0.json) records the inputs,
+The [qualification report](docs/qualification/1.4.0.json) records the inputs,
 options and full build times through QMK. Both two-layer projects passed
 independent KiCad checks with zero ERC findings, DRC findings, open connections,
 warnings and schematic mismatches under the
 [documented rule scope](docs/workflows/stm32.md#rule-scope).
 
-| Layout | 1.2.0 | 1.3.0 | Peak RSS (1.3.0) | Vias | Grouped length | Copper |
+| Layout | 1.3.0 | 1.4.0 | Peak RSS (1.4.0) | Vias | Grouped length | Copper |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| ANSI61 RGB | 14:31 | **5:19** | 1604 MiB | 394 | 55.3% | [Layers](docs/qualification/1.3.0-ansi61.png) · [STM32](docs/qualification/1.3.0-ansi61-stm32.png) |
-| Compact68 RGB | 14:22 | **5:09** | 1632 MiB | 431 | 53.6% | [Layers](docs/qualification/1.3.0-compact68.png) · [STM32](docs/qualification/1.3.0-compact68-stm32.png) |
+| ANSI61 RGB | 5:19 | **5:30** | 1378 MiB | 394 | 55.3% | [Layers](docs/qualification/1.4.0-ansi61.png) · [STM32](docs/qualification/1.4.0-ansi61-stm32.png) |
+| Compact68 RGB | 5:09 | **5:07** | 1694 MiB | 431 | 53.6% | [Layers](docs/qualification/1.4.0-compact68.png) · [STM32](docs/qualification/1.4.0-compact68-stm32.png) |
 
-Each time comes from one run. The 1.2.0 runs allowed two concurrent builds.
-The 1.3.0 runs used the new CLI options and ran one at a time. Peak memory
-rose from 1381 to 1604 MiB on ANSI61 and from 897 to 1632 MiB on Compact68.
+Each time covers one completed run. Earlier attempts hit timeouts in
+resource monitoring or placement and are excluded. The 1.4.0 builds shared a machine with
+other jobs. The 1.3.0 builds ran one at a time with the same CLI options.
+These timings are indicative only.
 The process-tree RSS samples can miss peaks shorter than one second.
 Time limits may change which placement finishes first.
 
@@ -73,7 +74,10 @@ Follow the [STM32 setup guide](docs/workflows/stm32.md).
 ## Build from KLE
 
 Export a complete KLE JSON array from KLE or KLE-ng. SmilePCB accepts
-unrotated rectangular MX keys in the [supported sizes](docs/workflows/stm32.md#inputs-and-run).
+rectangular MX keys in the [supported sizes](docs/workflows/stm32.md#inputs-and-run).
+**New in 1.4.0** · Use [rotated KLE clusters](docs/workflows/stm32.md#rotated-clusters)
+for angled key groups and staggered columns on one STM32 board. Existing
+layouts keep their build commands and defaults.
 The build still needs explicit tool paths, the pinned public donor directory
 and a new output directory.
 
@@ -90,7 +94,7 @@ Pass the edited file with `--config`, or replace `--config ./keyboard.json`
 with `--rgb` in the command below to use the inferred keymap directly.
 Version 1.1.0 requires the explicit file.
 
-Run the 1.3.0 ordered profile used for qualification with the following options.
+Run the ordered profile used for qualification with the following options.
 
 ```sh
 smilepcb build --kle ./layout.kle.json --config ./keyboard.json \

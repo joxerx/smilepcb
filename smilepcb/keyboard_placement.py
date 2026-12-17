@@ -8,6 +8,9 @@ def controller_origin(cfg):
     width,height = map(nm,cfg['layout']['size_mm'])
     boxes = []
     for key in cfg['layout']['keys']:
+        if 'bounds_u' in key:
+            boxes.append(tuple(nm(v*19.05) for v in key['bounds_u']))
+            continue
         x,y = key['position_u']; kw,kh = key['size_u']
         boxes.append(tuple(map(nm,(x*19.05,y*19.05,(x+kw)*19.05,(y+kh)*19.05))))
     # Keep the fixed 2 mm outline border available for escape routing.
@@ -43,7 +46,8 @@ def rgb_chain(layout, source):
     per-key coordinates are patched after either output is generated.
     """
     base=layout['rgb_order']
-    positions={k['id']:(k['center_mm'][0],k['center_mm'][1]+5.08) for k in layout['keys']}
+    from .key_pose import led_site
+    positions={k['id']:led_site(k) for k in layout['keys']}
     cycle=sum(math.dist(positions[a],positions[b]) for a,b in zip(base,base[1:]+base[:1]))
     choices=[]
     for order in (base,list(reversed(base))):

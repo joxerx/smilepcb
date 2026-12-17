@@ -64,7 +64,7 @@ def resolve_layout(kle_text, configuration=..., *, matrix_style="standard", rgb=
         _validate_config(configuration)
     with localcontext(Context(prec=32)):
         try:
-            rows = document(kle_text)
+            rows = document(kle_text, magnitude=360)
             keys, nr = _geometry(rows)
             if configuration is ...:
                 from .keyboard_keymap import infer_keycodes
@@ -100,9 +100,12 @@ def _validate_config(config):
 
 
 def _geometry(rows):
-    if not isinstance(rows, list) or not 1 <= len(rows) <= 10:
+    if not isinstance(rows, list) or not 1 <= len(rows) <= 129:
         raise ValueError('Expected bounded complete KLE JSON')
     y = Decimal(0)
+    rx = ry = Decimal(0)
+    angle = 0
+    poses = []
     raw = []
     row_index = 0
     for ri, row in enumerate(rows):
@@ -112,23 +115,36 @@ def _geometry(rows):
             continue
         if not isinstance(row, list) or not row or not isinstance(row[-1], str):
             raise ValueError('Each KLE row must end in a key')
-        x = Decimal(0)
+        x = rx
         width = height = Decimal(1)
         column = 0
-        for item in row:
+        for offset, item in enumerate(row):
             if isinstance(item, str):
                 if len(item) > 256:
                     raise ValueError('Key legend is too long')
                 raw.append((x, y, width, height, row_index, column, item))
+                poses.append((rx, ry, angle))
                 column += 1
                 x += width
                 width = height = Decimal(1)
                 if len(raw) > 128:
                     raise ValueError('At most 128 keys are supported')
                 continue
-            if not isinstance(item, dict) or set(item) - ({'x', 'y', 'w', 'h'} | COSMETIC):
-                raise ValueError('Unsupported KLE property: rotated or compound keys are not supported')
+            if not isinstance(item, dict) or set(item) - ({'x', 'y', 'w', 'h', 'r', 'rx', 'ry'} | COSMETIC):
+                raise ValueError('Unsupported KLE property or compound key')
+            if offset and {'rx', 'ry', 'r'}.intersection(item):
+                raise ValueError('Rotation must start a KLE row')
+            if 'rx' in item or 'ry' in item:
+                x = rx = number(item.get('rx', rx))
+                y = ry = number(item.get('ry', ry))
+            if 'r' in item:
+                value = item['r']
+                if type(value) not in (int, Decimal) or abs(value) > 360:
+                    raise ValueError('Invalid KLE rotation')
+                angle = (float(value) + 180) % 360 - 180
             for field, value in item.items():
+                if field in ('r', 'rx', 'ry'):
+                    continue
                 if field in ('x', 'y', 'w', 'h'):
                     value = number(value)
                     if field == 'x': x += value
@@ -153,6 +169,9 @@ def _geometry(rows):
         y += 1
     if not raw:
         raise ValueError('Provide one keycode per serialized KLE key')
+    if any(rx or ry or angle for rx, ry, angle in poses):
+        from .key_pose import rotated_keys
+        return rotated_keys(raw, poses)
     origin_x = min(v[0] for v in raw)
     origin_y = min(v[1] for v in raw)
     keys = []
@@ -183,11 +202,15 @@ def _layout(text, config, matrix_style, keys, nr):
     if nc > len(columns): raise ValueError('Insufficient reserved STM32 GPIOs')
     width = max(Decimal(str(k['position_u'][0])) + Decimal(str(k['size_u'][0])) for k in keys)
     height = max(Decimal(str(k['position_u'][1])) + Decimal(str(k['size_u'][1])) for k in keys)
+    if 'bounds_u' in keys[0]:
+        sizes = [round(19.05 * max(k['bounds_u'][j] for k in keys), 6) for j in (2, 3)]
+    else:
+        sizes = [mm(width), mm(height)]
     chain = [k['id'] for r in range(nr) for k in sorted(
         (k for k in keys if k['matrix'][0] == r), key=lambda k: k['center_mm'][0], reverse=bool(r % 2))]
     return {**({'matrix_style': matrix_style} if matrix_style != 'standard' else {}),
             'name': config['name'], 'profile': PROFILE, 'rgb': config['rgb'], 'keys': keys,
-            'rows': nr, 'cols': nc, 'size_mm': [mm(width), mm(height)], 'rgb_order': chain,
+            'rows': nr, 'cols': nc, 'size_mm': sizes, 'rgb_order': chain,
             'gpio': {'rows': row_pins, 'cols': columns[:nc], 'rgb_data': 'B8', 'rgb_enable': 'B9',
                      'rgb_output_enable': 'F1'},
             'kle_sha256': hashlib.sha256(text.encode()).hexdigest()}

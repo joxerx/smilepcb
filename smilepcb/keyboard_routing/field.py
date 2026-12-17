@@ -247,7 +247,8 @@ def _column_event_bridge(router,a,b,layer,net):
         router.deadline=old_deadline
 
 
-def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, deadline, pad_aligned=False):
+def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, deadline, pad_aligned=False,
+                 tilted_rows=(), tilted_columns=()):
     """Seed named physical pad groups; preserve every pre-existing object.
 
     Rows first try one global horizontal lane, with inline layer bridges.
@@ -279,6 +280,11 @@ def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, de
             domain=row_domain([d.GetPosition().y for d in pads],row_key_y[net],pitch)
             if retained is not None:
                 row=retained.group('rows',net,row_layer,deadline)
+            if row is None and net in tilted_rows:
+                from .staggered_row import link_row
+                row=link_row(board,net,pads,row_layer=row_layer,deadline=deadline)
+                if row is None and inventory is not None:
+                    inventory.ports,inventory.resolved,inventory.repair_reserved=deepcopy(launches)
             if row is None:
                 row=_seed_straight_row(board,net,pads,row_layer=row_layer,domain=domain,deadline=deadline,pad_aligned=pad_aligned)
             if not row['complete'] and time.monotonic()<deadline:
@@ -347,6 +353,24 @@ def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, de
                            for x,z in zip(path,path[1:])):
                         choices.append({'paths':[(path,column_layer)],'vias':[],'cost':length})
                         break
+                if not choices and net in tilted_columns:
+                    # The target can sit in a narrow pocket next to a rotated
+                    # switch. Exit that pocket first, preserving the V/45 rule.
+                    from .grid_search import plan_path
+                    from smilepcb.routing_quality import quality_profile
+                    quality=router.quality
+                    router.deadline=min(deadline,time.monotonic()+2)
+                    router.quality=quality_profile('turns')
+                    try:
+                        escaped=plan_path(router,b,a,column_layer,column_layer,net)
+                    finally:
+                        router.quality=quality
+                        router.deadline=deadline
+                    if escaped:
+                        legs,vias=escaped
+                        choices.append({'paths':[(path,face) for face,path in legs],
+                                        'vias':vias,'cost':sum(math.dist(x,z) for face,path in legs
+                                                              for x,z in zip(path,path[1:]))})
                 for path in ([] if choices else paths):
                     legs=[axial_path(router,x,z,column_layer,net) for x,z in zip(path,path[1:])]
                     if all(leg is not None for leg in legs):
@@ -438,6 +462,7 @@ def build_field(board,cfg,*,row_layer,column_layer,deadline):
     if time.monotonic()>=deadline:
         return {'complete':False,'budget_exhausted':True,'owned_ids':[],'roles':{},'field_groups':{}}
     phases=dict(ordered_nets(cfg));fps={f.GetReference():f for f in board.GetFootprints()};groups={name:defaultdict(list) for name in ('rows','columns')};required={};row_key_y=defaultdict(list)
+    tilted={'rows':set(),'columns':set()}
     for key in cfg['layout']['keys']:
         for family,ref,face in [('rows','D'+str(key['id']),row_layer),('columns','SW'+str(key['id']),column_layer)]:
             pads=[d for d in fps[ref].Pads() if d.GetNumber() and d.GetNetname() in phases[family]]
@@ -445,11 +470,14 @@ def build_field(board,cfg,*,row_layer,column_layer,deadline):
             if len({d.GetNetname() for d in pads})!=1:raise ValueError('Ambiguous physical matrix terminals')
             pad=min(pads,key=lambda d:(not(d.IsOnLayer(p.F_Cu) and d.IsOnLayer(p.B_Cu)),not d.IsOnLayer(face),d.GetPosition().x,d.GetPosition().y,d.GetNumber()))
             groups[family][pad.GetNetname()].append(pad)
+            if key.get('angle_deg'):
+                tilted[family].add(pad.GetNetname())
             if family=='rows':row_key_y[pad.GetNetname()].append(fps['SW'+str(key['id'])].GetPosition().y)
             for d in pads:required[d.m_Uuid.AsString()]=(family,d.GetNetname())
     try:
         report=_seed_groups(board,rows=groups['rows'],columns=groups['columns'],row_key_y=row_key_y,row_layer=row_layer,column_layer=column_layer,deadline=deadline-10,
-                            pad_aligned=cfg['layout'].get('matrix_style') == 'ordered')
+                            pad_aligned=cfg['layout'].get('matrix_style') == 'ordered',
+                            tilted_rows=tilted['rows'],tilted_columns=tilted['columns'])
         graph=copper_graph(board,set(phases['rows']+phases['columns']),deadline);found=defaultdict(set);covered=set()
         for i,node in enumerate(graph['nodes']):
             uid=node['item'].m_Uuid.AsString()

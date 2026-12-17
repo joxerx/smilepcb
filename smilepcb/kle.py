@@ -13,7 +13,7 @@ COSMETIC={'c','t','p','a','f','f2','fa','n'}
 META={'name','author','notes','backcolor','radii'}
 
 
-def document(text):
+def document(text, *, magnitude=100):
     if not isinstance(text,str) or len(text.encode('utf-8'))>MAX_BYTES:
         raise ValueError('KLE and matrix JSON must each fit within 64 KiB')
     def pairs(entries):
@@ -26,8 +26,8 @@ def document(text):
     def decimal_token(value):
         if len(value)>64:raise ValueError('Numeric token is too long')
         d=Decimal(value)
-        if not d.is_finite() or d.copy_abs()>100 or d.as_tuple().exponent < -6:
-            raise ValueError('Numbers require at most six fractional decimal places and magnitude 100')
+        if not d.is_finite() or d.copy_abs()>magnitude or d.as_tuple().exponent < -6:
+            raise ValueError(f'Numbers require at most six fractional decimal places and magnitude {magnitude}')
         return d
     try:return json.loads(text,parse_float=decimal_token,parse_constant=invalid,object_pairs_hook=pairs)
     except (json.JSONDecodeError,RecursionError,DecimalException) as error:raise ValueError('Expected complete strict JSON') from error

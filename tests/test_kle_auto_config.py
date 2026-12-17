@@ -62,7 +62,7 @@ def test_untrusted_or_ambiguous_legends_do_not_become_c_expressions():
     assert cfg["keycodes"] == ["KC_NO"] * 8 + ["KC_A"]
 
 
-@pytest.mark.parametrize("invalid", ['[["A"],]', '{"keys":[]}', '[[{"r":15},"A"]]',
+@pytest.mark.parametrize("invalid", ['[["A"],]', '{"keys":[]}', '[["A",{"r":15},"B"]]',
                                     '[[{"x2":-1},"Enter"]]', '[["A",{"x":-1},"B"]]'])
 def test_inference_preserves_input_validation(invalid):
     with pytest.raises(ValueError):
