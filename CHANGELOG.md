@@ -2,6 +2,19 @@
 
 Changes are recorded here and on the GitHub Releases page.
 
+## 1.4.1 (2026-12-19)
+
+- Follow the local axes of rotated KLE groups when routing matrix lanes
+  and per-key RGB. Align nearby runs across bends where clearance allows.
+- Repair multiple blocked connections together when they share an obstacle.
+  Keep the change only if the affected connections can be restored.
+- Reuse the spatial index for fixed copper during junction cleanup.
+  Recheck the new legs after each change and retain full checks for
+  active or reserved controller exits.
+- Rebuild [ANSI61 and Compact68 with RGB](docs/qualification/1.4.1.json)
+  from KLE and refresh the [routing replay](https://joxerx.github.io/smilepcb/).
+  Both examples retain their 1.4.0 tracks, vias and QMK binaries.
+
 ## 1.4.0 (2026-12-17)
 
 - Support KLE rotation clusters in the STM32 workflow. Put `r`, `rx` and

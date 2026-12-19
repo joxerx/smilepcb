@@ -101,6 +101,34 @@ def test_target_merge_must_include_all_original_pad_component_members():
     with pytest.raises(ValueError):api().require_partitions([{'a','b'},{'c'}],[{'a','b','c'}],{'a','c'})
 
 
+def test_group_partition_proof_requires_both_merges_and_preserves_every_other_component():
+    before = [{'a1', 'a2'}, {'a3'}, {'b1'}, {'b2'}, {'unchanged'}]
+    targets = [{'a1', 'a2', 'a3'}, {'b1', 'b2'}]
+    api().require_partition_merges(before, [*targets, {'unchanged'}], targets)
+    for after in ([targets[0], {'b1'}, {'b2'}, {'unchanged'}],
+                  [set.union(*targets), {'unchanged'}],
+                  [targets[0] | {'unchanged'}, targets[1]]):
+        with pytest.raises(ValueError):
+            api().require_partition_merges(before, after, targets)
+
+
+def test_group_trials_require_shared_copper_and_use_only_eligible_removals():
+    from smilepcb.keyboard_routing.joint_repair import shared_blocker_trials
+
+    def plan(name, removed, *, soft=None):
+        return {'target_pads': {name + '-1', name + '-2'}, 'removed': set(removed),
+                'soft': set(removed if soft is None else soft), 'cost': 1}
+
+    first = plan('a', {'same-track'}, soft={'same-track', 'private-track'})
+    second = plan('b', {'same-track', 'private-track'})
+    unrelated = plan('c', {'same-net-different-track'})
+    not_movable = plan('d', {'same-track', 'protected-by-a'})
+    has_detour = plan('e', {'same-track'})
+    assert shared_blocker_trials([[first], [second], [unrelated], [not_movable],
+                                  [has_detour, plan('e', set())]]) == [
+        ((first, second), {'same-track', 'private-track'}, {'same-track'})]
+
+
 def test_late_saved_rejection_restores_board_and_receipt_exactly(tmp_path):
     board=tmp_path/'board';receipt=tmp_path/'receipt';board.write_bytes(b'old-board');receipt.write_bytes(b' old receipt\n')
     def reject():raise ValueError('saved conductor split')

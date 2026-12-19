@@ -248,7 +248,7 @@ def _column_event_bridge(router,a,b,layer,net):
 
 
 def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, deadline, pad_aligned=False,
-                 tilted_rows=(), tilted_columns=()):
+                 tilted_rows=(), tilted_columns=(), axes=None):
     """Seed named physical pad groups; preserve every pre-existing object.
 
     Rows first try one global horizontal lane, with inline layer bridges.
@@ -263,6 +263,11 @@ def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, de
     from .retained_field import active_field
     retained=active_field(board)
     original=snapshot(board);protected=[];report={'rows':[],'columns':[]}
+    from .cluster_axes import common_angle, in_order, local_link
+    axes = axes or {}
+    frame_pads = {}
+    if axes:
+        report['frame_pads'] = frame_pads
     width=board.GetDesignSettings().m_TrackMinWidth or 150000
     def rollback(keep):
         for t in list(board.GetTracks()):
@@ -282,7 +287,9 @@ def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, de
                 row=retained.group('rows',net,row_layer,deadline)
             if row is None and net in tilted_rows:
                 from .staggered_row import link_row
-                row=link_row(board,net,pads,row_layer=row_layer,deadline=deadline)
+                row=link_row(board,net,pads,row_layer=row_layer,deadline=deadline,axes=axes)
+                if row is not None:
+                    frame_pads.update(row.pop('frame_pads', {}))
                 if row is None and inventory is not None:
                     inventory.ports,inventory.resolved,inventory.repair_reserved=deepcopy(launches)
             if row is None:
@@ -339,8 +346,26 @@ def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, de
                 column_router.grid_step=250000;column_router.connection_budget_s=2;column_router.heuristic_weight=3
                 column_router.path_policy=FieldPathPolicy('column');column_router.allow_penalty_fallback=False
             router=column_router;plans=[];intervals=[];incomplete_reason=None
-            for a,b in zip(sorted(terminals,key=lambda q:(q[1],q[0])),sorted(terminals,key=lambda q:(q[1],q[0]))[1:]):
+            bindings = dict(zip(terminals, (d.m_Uuid.AsString() for d in pads))) if complete and axes else {}
+            ordered = in_order(terminals, lambda q:q, (lambda q:axes.get(bindings[q])) if bindings else None, 1)
+            local_pads = {}
+            for a,b in zip(ordered, ordered[1:]):
                 if not complete: break
+                angle = common_angle(axes.get(bindings.get(a)), axes.get(bindings.get(b)))
+                if angle:
+                    mark = len(router.added)
+                    original_policy = router.path_policy
+                    router.path_policy = FieldPathPolicy('column', angle)
+                    try:
+                        joined = local_link(router, a, b, angle, column_layer, net, column=True)
+                    finally:
+                        router.path_policy = original_policy
+                    if joined:
+                        for uid in router.added[mark:]:
+                            local_pads[uid] = [bindings[a],bindings[b]]
+                        intervals.append(dict(start_nm=a,end_nm=b,policy='local V+45',angle_deg=angle,
+                                              horizontal_nm=0,layer_bridges=0))
+                        continue
                 choices=[]
                 from .field_geometry import column_paths as backbone_paths,horizontal_length
                 paths=backbone_paths(a,b)
@@ -406,6 +431,7 @@ def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, de
                 intervals.append({'start_nm':a,'end_nm':b,'policy':'V+45','horizontal_nm':sum(horizontal_length(path) for path,side in plan['paths']),'layer_bridges':len(plan['vias'])})
             if complete:
                 ids=sorted({t.m_Uuid.AsString() for t in board.GetTracks()}-keep);protected.extend(ids)
+                frame_pads.update(local_pads)
                 actual_vias=sum(isinstance(t,p.PCB_VIA) and t.m_Uuid.AsString() in ids for t in board.GetTracks())
                 report['columns'].append({'net':net,'complete':True,'pad_count':len(pads),
                     'bridge_vias':actual_vias-len(ports),'access_vias':len(ports),'column_intervals':intervals,'object_ids':ids,'access_ids':[uid for item in ports for uid in item['ids']]})
@@ -462,6 +488,9 @@ def build_field(board,cfg,*,row_layer,column_layer,deadline):
     if time.monotonic()>=deadline:
         return {'complete':False,'budget_exhausted':True,'owned_ids':[],'roles':{},'field_groups':{}}
     phases=dict(ordered_nets(cfg));fps={f.GetReference():f for f in board.GetFootprints()};groups={name:defaultdict(list) for name in ('rows','columns')};required={};row_key_y=defaultdict(list)
+    from .cluster_axes import cluster_axes
+    clusters = cluster_axes(cfg['layout']['keys'])
+    axes = {}
     tilted={'rows':set(),'columns':set()}
     for key in cfg['layout']['keys']:
         for family,ref,face in [('rows','D'+str(key['id']),row_layer),('columns','SW'+str(key['id']),column_layer)]:
@@ -470,6 +499,8 @@ def build_field(board,cfg,*,row_layer,column_layer,deadline):
             if len({d.GetNetname() for d in pads})!=1:raise ValueError('Ambiguous physical matrix terminals')
             pad=min(pads,key=lambda d:(not(d.IsOnLayer(p.F_Cu) and d.IsOnLayer(p.B_Cu)),not d.IsOnLayer(face),d.GetPosition().x,d.GetPosition().y,d.GetNumber()))
             groups[family][pad.GetNetname()].append(pad)
+            if clusters:
+                axes[pad.m_Uuid.AsString()] = clusters[key['id']]
             if key.get('angle_deg'):
                 tilted[family].add(pad.GetNetname())
             if family=='rows':row_key_y[pad.GetNetname()].append(fps['SW'+str(key['id'])].GetPosition().y)
@@ -477,7 +508,7 @@ def build_field(board,cfg,*,row_layer,column_layer,deadline):
     try:
         report=_seed_groups(board,rows=groups['rows'],columns=groups['columns'],row_key_y=row_key_y,row_layer=row_layer,column_layer=column_layer,deadline=deadline-10,
                             pad_aligned=cfg['layout'].get('matrix_style') == 'ordered',
-                            tilted_rows=tilted['rows'],tilted_columns=tilted['columns'])
+                            tilted_rows=tilted['rows'],tilted_columns=tilted['columns'],axes=axes)
         graph=copper_graph(board,set(phases['rows']+phases['columns']),deadline);found=defaultdict(set);covered=set()
         for i,node in enumerate(graph['nodes']):
             uid=node['item'].m_Uuid.AsString()

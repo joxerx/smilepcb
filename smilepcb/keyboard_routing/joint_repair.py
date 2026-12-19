@@ -272,6 +272,31 @@ def trial_schedule(plans, expand, *, max_trials=32, feedback=None):
                         seen[index].add(value);queues[index].append(value)
 
 
+def shared_blocker_trials(proposals):
+    """Select up to four trials whose targets hit the same movable UUID."""
+    # A discovered hard-only alternative is evidence against a shared bottleneck.
+    blocked = [rows[:4] for rows in proposals[:6] if rows and all(plan['removed'] for plan in rows)]
+    blocked.sort(key=len)
+    trials = []
+    for size in range(min(4, len(blocked)), 1, -1):
+        for targets in itertools.combinations(blocked, size):
+            for plans in itertools.product(*targets):
+                cuts = [frozenset(plan['removed']) for plan in plans]
+                shared = frozenset.intersection(*cuts)
+                if not shared:
+                    continue
+                removed = frozenset.union(*cuts)
+                if len(removed) > 16 or any(not removed <= plan['soft'] for plan in plans):
+                    continue
+                pads = [plan['target_pads'] for plan in plans]
+                if len(set().union(*pads)) != sum(map(len, pads)):
+                    continue
+                rank = (-size, len(removed), -len(shared), sum(plan['cost'] for plan in plans))
+                trials.append((rank, plans, removed, shared))
+    trials.sort(key=lambda trial: trial[0])
+    return [(plans, removed, shared) for _, plans, removed, shared in trials[:4]]
+
+
 def bounded_region(points, *, padding, max_span):
     """Bound all actual cut/source contacts and reject oversized repairs."""
     points=[tuple(q) for q in points]

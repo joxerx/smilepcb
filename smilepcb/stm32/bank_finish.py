@@ -98,7 +98,8 @@ def native(request):
         proposed = p.LoadBoard(str(dst))
         if request.get('tidy'):
             updated = replace_field(before, snapshot(proposed), field, removed=removed,
-                                    generated_ids=owned, protected_ids=protected, new_roles=roles)
+                                    generated_ids=owned, protected_ids=protected, new_roles=roles,
+                                    row_transitions=report.get('row_transitions', ()))
             updated['retired_source_ids'] = sorted(set(field.get('retired_source_ids', ())) |
                                                    (removed & original['tracks'].keys()))
         else:

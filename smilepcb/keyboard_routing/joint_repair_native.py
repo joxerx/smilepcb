@@ -1,4 +1,4 @@
-"""Native joint repair: discover a target, displace owned copper, restore it.
+"""Native joint repair: discover targets, displace owned copper, restore it.
 
 No target identities, removal masks, routes, or corridors are accepted as
 inputs. generated_ids is a complete positive provenance inventory. Unknown
@@ -21,9 +21,10 @@ from .conditional_geometry import FrozenProofRouter, saved_via_clear_cached
 from .field_contract import load, verify_native, MARKER
 from .interface_contract import load_verified_interfaces
 from .interface_launches import current_launch_inventory, reserve_launches
-from .joint_repair import visibility_points, search_paths, movable_ids, expansion_masks, trial_schedule, bounded_region
+from .joint_repair import (visibility_points, search_paths, movable_ids, expansion_masks, trial_schedule,
+                           bounded_region, shared_blocker_trials)
 from .joint_repair_contract import (NativeRepairResult, replace_field, component_obligations, require_components,
-                                    require_partitions, publish_verified, splice_copper)
+                                    require_partition_merges, publish_verified, splice_copper)
 
 
 def _check(deadline):
@@ -125,7 +126,7 @@ def _obstacles(router,net,region,deadline):
     return sorted(rows.values(),key=lambda q:(math.dist(center,((q['bounds'][0]+q['bounds'][2])/2,(q['bounds'][1]+q['bounds'][3])/2)),q['bounds']))[:384]
 
 
-def _plans(board,graph,target,field,generated,protected,deadline):
+def _plans(board,graph,target,field,generated,protected,deadline,*,probe=False):
     _,a,b,net,ra,rb,pads=target;region=_Region([a,b]);width=max(board.GetDesignSettings().m_TrackMinWidth,150000)
     if max(region.bounds[2]-region.bounds[0],region.bounds[3]-region.bounds[1])>40000000:return [],region
     soft=movable_ids(snapshot(board),field,generated,protected=protected,target_net=net)
@@ -138,7 +139,8 @@ def _plans(board,graph,target,field,generated,protected,deadline):
         ids=[graph['nodes'][i]['item'].m_Uuid.AsString() for i in indices]
         identity='component:'+min(ids)
         components.update((uid,identity) for uid in ids)
-    plans,region.diagnostic=_plan_geometry(world,relaxed,starts,goals,net,region,soft,deadline,blocker_components=components)
+    plans,region.diagnostic=_plan_geometry(world,relaxed,starts,goals,net,region,soft,deadline,blocker_components=components,
+                                           max_results=4 if probe else 8,max_points=256 if probe else 768)
     for plan in plans:plan.update(net=net,width=width,target_pads=pads,soft=soft)
     return plans,region
 
@@ -405,6 +407,139 @@ def repair_saved(request,*,deadline):
     trial=items=router=current_graph=proof=actual=tail_result=retired_owners=None
     def finish():return result.retain_native(board,graph,trial,items,router,current_graph,proof,actual,tail_result,retired_owners)
     proof_reserve=min(15,max(3,(deadline-time.monotonic())*.2));search_end=deadline-proof_reserve
+
+    def attempt(plans,removed,reverse,contact_cache,search_stop,proof_stop,*,shared=(),feedback=None,feedback_trial=False):
+        nonlocal trial,items,router,current_graph,proof,actual,tail_result,retired_owners
+        target_nets=[plan['net'] for plan in plans]
+        target_partitions=[plan['target_pads'] for plan in plans]
+        width=plans[0]['width']
+        movable=plans[0]['soft'] if feedback is not None and removed==plans[0]['removed'] and not reverse else ()
+        geometry={key:[value for plan in plans for value in plan[key]] for key in ('legs','vias')}
+        row={'removed_ids':sorted(removed),'target_net':target_nets[0],'accepted':False,'reverse_order':reverse,
+             'stage':'derive','steps':[],'feedback_trial':feedback_trial}
+        if shared:
+            row.update(target_nets=target_nets,shared_blockers=sorted(shared))
+        result['attempts'].append(row)
+        try:
+            trial_region,region_diagnostic=_restoration_region(graph,removed,geometry,ports,contact_cache,search_stop)
+            row['restoration_region']=region_diagnostic
+            retired_owners=NativeRepairResult()
+            trial=p.LoadBoard(str(path))
+            # Artwork attachments are outside copper_graph. Refuse
+            # affected artwork rather than silently omit it.
+            from smilepcb.copper_obstacles import copper_graphics
+            arts=list(copper_graphics(board))
+            items={q.m_Uuid.AsString():q for q in trial.GetTracks()}
+            for uid in removed:
+                item=items[uid]
+                if any(net==item.GetNetname() and item.IsOnLayer(face) and p.SHAPE.Collide(item.GetEffectiveShape(face),shape,0) for _,shape,net,face in arts):raise ValueError('Removed copper touches unsupported artwork')
+                trial.Remove(item)
+            obligations=component_obligations(before_groups,removed)
+            for pads in target_partitions:
+                target_groups=[q for q in obligations if q & pads]
+                if len(target_groups)!=2:raise ValueError('Target no longer describes two original components')
+                obligations=[q for q in obligations if not q & pads]+[frozenset().union(*target_groups)]
+            with reserve_launches(ports,resolved=resolved,repair_reserved=held):
+                router=_router(trial,trial_region,width,search_stop)
+                row['stage']='target'
+                for plan in plans:
+                    router.refresh_interfaces(copper_graph(trial,nets,search_stop,include_zones=False))
+                    _emit(router,plan)
+                row['stage']='restore'
+                roles,steps=_restore(trial,obligations,original_nets,set(removed),before,field,trial_region,nets,search_stop,reverse,steps=row['steps'],
+                    movable=movable,feedback=feedback)
+                row['stage']='hygiene'
+                affected_nets={before['tracks'][u]['net'] for u in removed}|set(target_nets)
+                via_candidates={u for u in set(generated)|set(field['tracks']) if u in before['tracks'] and before['tracks'][u]['net'] in affected_nets
+                    and field.get('roles',{}).get(u,'').endswith('_access')
+                    and u not in field.get('prerequisite_tracks',{})
+                    and trial_region.contains(tuple(before['tracks'][u].get('position',before['tracks'][u].get('start',(0,0)))))}-set(removed)
+                obsolete=_retire_single_layer_vias(trial,via_candidates,protected,obligations,nets,search_stop,retired_owners)
+                removed=set(removed)|obsolete;obligations=component_obligations(obligations,obsolete)
+                from .joint_tail_hygiene import normalize_generated_tails
+                live_ids={q.m_Uuid.AsString() for q in trial.GetTracks()}
+                tail_protected=(protected|set(field['tracks'])|set(field.get('prerequisite_tracks',{}))|(live_ids-set(before['tracks'])))&live_ids
+                tail_result=normalize_generated_tails(trial,generated_ids=generated,protected_ids=tail_protected,deadline=search_stop)
+                row['tail_hygiene']=dict(tail_result)
+                removed.update(tail_result['removed_ids'])
+                obligations=component_obligations(obligations,tail_result['removed_ids'])
+                row['stage']='proof'
+                after=snapshot(trial);added=set(after['tracks'])-set(before['tracks'])
+                current_graph=copper_graph(trial,nets,proof_stop,include_zones=False)
+                require_components(obligations,_groups(current_graph),added=added)
+                require_partition_merges(parts,_pads(current_graph),target_partitions)
+                if _physical(board,set(before['tracks'])-removed)!=_physical(trial,set(before['tracks'])-removed):raise ValueError('Retained physical properties changed')
+                contract=replace_field(before,after,field,removed=removed,generated_ids=generated,protected_ids=protected,new_roles=roles)
+                proof=FrozenProofRouter(trial,deadline=proof_stop,track_width_nm=width,graph=current_graph,covered_nets=nets)
+                actual={q.m_Uuid.AsString():q for q in trial.GetTracks()}
+                for uid in sorted(added):
+                    _check(proof_stop);item=actual[uid]
+                    legal=saved_via_clear_cached(proof,item) if isinstance(item,p.PCB_VIA) else proof.clear(p.SHAPE_SEGMENT(item.GetStart(),item.GetEnd(),item.GetWidth()),item.GetLayer(),item.GetNetname())
+                    if not legal:raise ValueError('New copper failed full-union creation proof')
+                proof.assert_unchanged();verify_native(trial,contract,deadline=proof_stop)
+                load_verified_interfaces(trial,cfg,path.parent,deadline=proof_stop,retire_completed=True)
+                row['stage']='export'
+                with tempfile.TemporaryDirectory(prefix='.smilepcb-joint-',dir=path.parent) as temporary:
+                    exported=Path(temporary)/'candidate.kicad_pcb';seal=_seal(trial)
+                    p.PCB_IO_KICAD_SEXPR().SaveBoard(str(exported),trial)
+                    if _seal(trial)!=seal:raise ValueError('Native export changed accepted world')
+                    composed=splice_copper(original.decode(),removed,exported.read_text(),added,endpoint_replacements=tail_result['endpoint_replacements'])
+                    def saved_proof():
+                        _check(proof_stop);saved=p.LoadBoard(str(path))
+                        if snapshot(saved)!=after or _physical(saved)!=_physical(trial):raise ValueError('Saved reload changed native world')
+                        saved_graph=copper_graph(saved,nets,proof_stop,include_zones=False)
+                        require_components(obligations,_groups(saved_graph),added=added)
+                        require_partition_merges(parts,_pads(saved_graph),target_partitions)
+                        verify_native(saved,contract,deadline=proof_stop)
+                        load_verified_interfaces(saved,cfg,path.parent,deadline=proof_stop,retire_completed=True)
+                        result.retain_native(saved,saved_graph)
+                    publish_verified(path,path.parent/MARKER,composed.encode(),contract,saved_proof)
+                row.update(accepted=True,removed_ids=sorted(removed),added_ids=sorted(added))
+                pad_nets={}
+                for i,node in enumerate(current_graph['nodes']):
+                    if isinstance(node['item'],p.PAD) and node['item'].GetNumber():pad_nets.setdefault(node['net'],set()).add(current_graph['find'](i))
+                gaps={net:len(roots)-1 for net,roots in pad_nets.items() if len(roots)>1}
+                result.update(accepted=True,pad_group_gaps=sum(gaps.values()),pad_groups_missing=gaps,added_ids=sorted(added),removed_ids=sorted(removed),
+                    joint_field_transition={'removed_ids':sorted(removed),'new_roles':roles},
+                    proof={'full_conductor_components':True,'all_other_pad_partitions':True,'full_union_clearance':True,'saved_reload':True,'retained_raw_nodes':True})
+                return True
+        except (ValueError,TimeoutError) as error:
+            row['reason']=str(error)
+            if feedback and feedback.get('removed_ids'):
+                grown=frozenset(removed)|frozenset(feedback['removed_ids'])
+                try:
+                    if not set(removed)<grown or len(grown)>16:raise ValueError('Unbounded blocker feedback')
+                    component_obligations(before_groups,grown)
+                except ValueError as rejected:
+                    row['feedback_rejection']=str(rejected)
+                    feedback.clear()
+                else:
+                    row['feedback_removed_ids']=sorted(grown)
+            return False
+
+    # Keep most of the existing budget available for single-target fallback.
+    now=time.monotonic()
+    allowance=min(22,(search_end-now)/3)
+    if len(targets)>=2 and allowance>=5:
+        group_stop=now+allowance
+        probe_stop=now+min(8,allowance/2)
+        batches=[]
+        for index,target in enumerate(targets):
+            now=time.monotonic()
+            if now>=probe_stop:break
+            try:
+                with reserve_launches(ports,resolved=resolved,repair_reserved=held):
+                    plans,_=_plans(board,graph,target,field,generated,protected,
+                                   now+(probe_stop-now)/(len(targets)-index),probe=True)
+            except TimeoutError:
+                plans=[]
+            batches.append(plans)
+        contact_cache={}
+        for plans,removed,shared in shared_blocker_trials(batches):
+            if time.monotonic()>=group_stop-2:break
+            if attempt(plans,removed,False,contact_cache,group_stop-2,group_stop,shared=shared):
+                return finish()
+
     for target in targets:
         if time.monotonic()>=search_end:break
         with reserve_launches(ports,resolved=resolved,repair_reserved=held):
@@ -420,98 +555,11 @@ def repair_saved(request,*,deadline):
             return expansion_masks(removed,contact_cache,plan['soft'])
         for plan,removed,reverse in trial_schedule(plans,expand,feedback=lambda plan,removed:expansion_feedback.get((id(plan),removed))):
             if time.monotonic()>=search_end:break
-            row={'removed_ids':sorted(removed),'target_net':plan['net'],'accepted':False,'reverse_order':reverse,'stage':'derive','steps':[]}
-            result['attempts'].append(row);feedback={}
-            row['feedback_trial']=any(key[0]==id(plan) and mask==removed for key,mask in expansion_feedback.items())
-            try:
-                trial_region,region_diagnostic=_restoration_region(graph,removed,plan,ports,contact_cache,search_end)
-                row['restoration_region']=region_diagnostic
-                retired_owners=NativeRepairResult()
-                trial=p.LoadBoard(str(path));retained=set(before['tracks'])-removed;physical_before=_physical(board,retained)
-                # Artwork attachments are outside copper_graph. Refuse
-                # affected artwork rather than silently omit it.
-                from smilepcb.copper_obstacles import copper_graphics
-                arts=list(copper_graphics(board))
-                items={q.m_Uuid.AsString():q for q in trial.GetTracks()}
-                for uid in removed:
-                    item=items[uid]
-                    if any(net==item.GetNetname() and item.IsOnLayer(face) and p.SHAPE.Collide(item.GetEffectiveShape(face),shape,0) for _,shape,net,face in arts):raise ValueError('Removed copper touches unsupported artwork')
-                    trial.Remove(item)
-                obligations=component_obligations(before_groups,removed)
-                target_groups=[q for q in obligations if q&plan['target_pads']]
-                if len(target_groups)!=2:raise ValueError('Target no longer describes two original components')
-                obligations=[q for q in obligations if not q&plan['target_pads']]+[frozenset().union(*target_groups)]
-                with reserve_launches(ports,resolved=resolved,repair_reserved=held):
-                    router=_router(trial,trial_region,plan['width'],search_end);router.refresh_interfaces(copper_graph(trial,nets,search_end,include_zones=False))
-                    row['stage']='target';_emit(router,plan)
-                    row['stage']='restore'
-                    roles,steps=_restore(trial,obligations,original_nets,set(removed),before,field,trial_region,nets,search_end,reverse,steps=row['steps'],
-                        movable=plan['soft'] if removed==plan['removed'] and not reverse else (),feedback=feedback)
-                    row['stage']='hygiene'
-                    affected_nets={before['tracks'][u]['net'] for u in removed}|{plan['net']}
-                    via_candidates={u for u in set(generated)|set(field['tracks']) if u in before['tracks'] and before['tracks'][u]['net'] in affected_nets
-                        and field.get('roles',{}).get(u,'').endswith('_access')
-                        and u not in field.get('prerequisite_tracks',{})
-                        and trial_region.contains(tuple(before['tracks'][u].get('position',before['tracks'][u].get('start',(0,0)))))}-set(removed)
-                    obsolete=_retire_single_layer_vias(trial,via_candidates,protected,obligations,nets,search_end,retired_owners)
-                    removed=set(removed)|obsolete;obligations=component_obligations(obligations,obsolete)
-                    from .joint_tail_hygiene import normalize_generated_tails
-                    live_ids={q.m_Uuid.AsString() for q in trial.GetTracks()}
-                    tail_protected=(protected|set(field['tracks'])|set(field.get('prerequisite_tracks',{}))|(live_ids-set(before['tracks'])))&live_ids
-                    tail_result=normalize_generated_tails(trial,generated_ids=generated,protected_ids=tail_protected,deadline=search_end)
-                    row['tail_hygiene']=dict(tail_result)
-                    removed.update(tail_result['removed_ids'])
-                    obligations=component_obligations(obligations,tail_result['removed_ids'])
-                    row['stage']='proof'
-                    after=snapshot(trial);added=set(after['tracks'])-set(before['tracks'])
-                    current_graph=copper_graph(trial,nets,deadline,include_zones=False)
-                    require_components(obligations,_groups(current_graph),added=added)
-                    require_partitions(parts,_pads(current_graph),plan['target_pads'])
-                    if _physical(board,set(before['tracks'])-removed)!=_physical(trial,set(before['tracks'])-removed):raise ValueError('Retained physical properties changed')
-                    contract=replace_field(before,after,field,removed=removed,generated_ids=generated,protected_ids=protected,new_roles=roles)
-                    proof=FrozenProofRouter(trial,deadline=deadline,track_width_nm=plan['width'],graph=current_graph,covered_nets=nets)
-                    actual={q.m_Uuid.AsString():q for q in trial.GetTracks()}
-                    for uid in sorted(added):
-                        _check(deadline);item=actual[uid]
-                        legal=saved_via_clear_cached(proof,item) if isinstance(item,p.PCB_VIA) else proof.clear(p.SHAPE_SEGMENT(item.GetStart(),item.GetEnd(),item.GetWidth()),item.GetLayer(),item.GetNetname())
-                        if not legal:raise ValueError('New copper failed full-union creation proof')
-                    proof.assert_unchanged();verify_native(trial,contract,deadline=deadline)
-                    load_verified_interfaces(trial,cfg,path.parent,deadline=deadline,retire_completed=True)
-                    row['stage']='export'
-                    with tempfile.TemporaryDirectory(prefix='.smilepcb-joint-',dir=path.parent) as temporary:
-                        exported=Path(temporary)/'candidate.kicad_pcb';seal=_seal(trial)
-                        p.PCB_IO_KICAD_SEXPR().SaveBoard(str(exported),trial)
-                        if _seal(trial)!=seal:raise ValueError('Native export changed accepted world')
-                        composed=splice_copper(original.decode(),removed,exported.read_text(),added,endpoint_replacements=tail_result['endpoint_replacements'])
-                        def saved_proof():
-                            _check(deadline);saved=p.LoadBoard(str(path))
-                            if snapshot(saved)!=after or _physical(saved)!=_physical(trial):raise ValueError('Saved reload changed native world')
-                            saved_graph=copper_graph(saved,nets,deadline,include_zones=False)
-                            require_components(obligations,_groups(saved_graph),added=added)
-                            require_partitions(parts,_pads(saved_graph),plan['target_pads'])
-                            verify_native(saved,contract,deadline=deadline)
-                            load_verified_interfaces(saved,cfg,path.parent,deadline=deadline,retire_completed=True)
-                            result.retain_native(saved,saved_graph)
-                        publish_verified(path,path.parent/MARKER,composed.encode(),contract,saved_proof)
-                    row.update(accepted=True,removed_ids=sorted(removed),added_ids=sorted(added))
-                    pad_nets={}
-                    for i,node in enumerate(current_graph['nodes']):
-                        if isinstance(node['item'],p.PAD) and node['item'].GetNumber():pad_nets.setdefault(node['net'],set()).add(current_graph['find'](i))
-                    gaps={net:len(roots)-1 for net,roots in pad_nets.items() if len(roots)>1}
-                    result.update(accepted=True,pad_group_gaps=sum(gaps.values()),pad_groups_missing=gaps,added_ids=sorted(added),removed_ids=sorted(removed),
-                        joint_field_transition={'removed_ids':sorted(removed),'new_roles':roles},
-                        proof={'full_conductor_components':True,'all_other_pad_partitions':True,'full_union_clearance':True,'saved_reload':True,'retained_raw_nodes':True})
-                    return finish()
-            except (ValueError,TimeoutError) as error:
-                row['reason']=str(error)
-                if feedback.get('removed_ids'):
-                    grown=frozenset(removed)|frozenset(feedback['removed_ids'])
-                    try:
-                        if not set(removed)<grown or len(grown)>16:raise ValueError('Unbounded blocker feedback')
-                        component_obligations(before_groups,grown)
-                    except ValueError as rejected:row['feedback_rejection']=str(rejected)
-                    else:
-                        expansion_feedback[(id(plan),frozenset(removed))]=grown
-                        row['feedback_removed_ids']=sorted(grown)
+            feedback={}
+            if attempt((plan,),removed,reverse,contact_cache,search_end,deadline,feedback=feedback,
+                       feedback_trial=any(key[0]==id(plan) and mask==removed for key,mask in expansion_feedback.items())):
+                return finish()
+            if feedback.get('removed_ids'):
+                expansion_feedback[(id(plan),frozenset(removed))]=frozenset(removed)|frozenset(feedback['removed_ids'])
     result['reason']='No bounded joint replacement passed complete native proof'
     return finish()

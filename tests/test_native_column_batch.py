@@ -2,7 +2,7 @@ import json,os,subprocess
 from pathlib import Path
 import pytest
 
-@pytest.mark.parametrize('case',['connected','access','failure','exception'])
+@pytest.mark.parametrize('case',['connected','access','failure','exception','recovery'])
 def test_native_column_batch_obstacles_access_and_rollback(tmp_path,case):
     native=os.environ.get('SMILEPCB_KICAD_PYTHON')
     if not native:pytest.skip('Select native KiCad interpreter')

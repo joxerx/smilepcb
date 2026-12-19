@@ -41,6 +41,8 @@ def capture(state,report,*,prerequisite_ids=()):
         'prerequisite_tracks':{u:state['tracks'][u] for u in sorted(prerequisites)},
         'footprints':state['footprints'],'terminals':report.get('terminals',{}),
         'scope':report.get('scope','key-field'),'retired_source_ids':report.get('retired_source_ids',[])})
+    if report.get('frame_pads'):
+        result['frame_pads']={u:list(pair) for u,pair in report['frame_pads'].items() if u in ids}
     validate(state,result)
     return result
 
@@ -52,14 +54,43 @@ def validate(state,contract):
         not set(contract['roles'].values())<=ROLES or
         state['footprints']!=contract.get('footprints')):
         raise ValueError('Matrix handoff has changed ownership or physical terminals')
+    frames = contract.get('frame_pads', {})
+    if not isinstance(frames, dict) or not frames.keys() <= contract['tracks'].keys():
+        raise ValueError('Unowned local direction binding')
+    if frames:
+        import math
+        from smilepcb.key_pose import turn
+        from .cluster_axes import ROUNDING_NM
+        sources = {pad['uuid']: fp for fp in state['footprints'].values() for pad in fp['pads']}
     for uid,shape in contract['tracks'].items():
         if state['tracks'].get(uid)!=shape:raise ValueError('Matrix spine was removed or changed')
+        angle = 0
+        if uid in frames:
+            # Infer axes from both original footprints. Do not trust an angle
+            # supplied by the path planner or loosen the global policy.
+            role = contract['roles'][uid]
+            pair = frames[uid]
+            if role not in ('row_link','column_trunk') or not isinstance(pair,list) or len(pair)!=2 or pair[0]==pair[1]:
+                raise ValueError('Invalid local direction binding')
+            family, prefix = ('rows','D') if role=='row_link' else ('columns','SW')
+            for pad in pair:
+                fp = sources.get(pad)
+                if (not fp or not fp['ref'].startswith(prefix) or not fp['ref'][len(prefix):].isdigit()
+                        or list(contract['terminals'].get(pad,())) != [family,shape['net']]):
+                    raise ValueError('Unverified local direction terminal')
+            angle = -sources[pair[0]]['rotation']
+            if abs(math.remainder(angle+sources[pair[1]]['rotation'], 90 if family=='rows' else 180))>1e-6:
+                raise ValueError('Incompatible local direction terminals')
         if shape['class']=='PCB_TRACK' and contract['roles'][uid]=='row_link':
             dx,dy=shape['end'][0]-shape['start'][0],shape['end'][1]-shape['start'][1]
-            if dx and dy and abs(dx)!=abs(dy):raise ValueError('Row link violates octile geometry')
+            if angle:
+                dx,dy=turn(dx,dy,-angle)
+                if min(abs(dx),abs(dy),abs(abs(dx)-abs(dy)))>2*ROUNDING_NM:
+                    raise ValueError('Row link violates local octile geometry')
+            elif dx and dy and abs(dx)!=abs(dy):raise ValueError('Row link violates octile geometry')
         if shape['class']=='PCB_TRACK' and contract['roles'][uid].endswith('_trunk'):
             role=contract['roles'][uid].split('_')[0]
-            if not FieldPathPolicy(role).accepts_path([shape['start'],shape['end']]):
+            if not FieldPathPolicy(role,angle).accepts_path([shape['start'],shape['end']]):
                 raise ValueError('Matrix spine violates its direction policy')
     pads={d['uuid']:d['net'] for f in state['footprints'].values() for d in f['pads']}
     terminals=contract.get('terminals')

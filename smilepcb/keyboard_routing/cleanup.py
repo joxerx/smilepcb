@@ -143,6 +143,39 @@ def prune_reported_tails(board,findings,*,protected,budget_s=30,trims=None):
     return {'removed_ids':sorted(selected-trims.keys()),'trimmed_ids':sorted(trims),'pad_partition_preserved':True}
 
 
+def _shallow_neighbors(tracks, editable, stop):
+    """Match original endpoint pairs once. Replacements never enter the worklist."""
+    import math
+    from collections import defaultdict
+    from .local_router import xy
+
+    ends = defaultdict(list)
+    for uid, t in tracks.items():
+        if t.GetClass() != 'PCB_TRACK':
+            continue
+        a, b = xy(t.GetStart()), xy(t.GetEnd())
+        for joint, far in ((a, b), (b, a)):
+            ends[t.GetNetname(), t.GetLayer(), joint].append(
+                (uid, far[0] - joint[0], far[1] - joint[1]))
+
+    neighbors = defaultdict(set)
+    for group in ends.values():
+        if len(group) < 2:
+            continue
+        if time.monotonic() >= stop:
+            raise TimeoutError('Junction cleanup deadline exhausted')
+        for uid, dx, dy in group:
+            if uid not in editable or not dx or not dy or abs(dx) == abs(dy) or tracks[uid].IsLocked():
+                continue
+            for other, x, y in group:
+                if uid == other:
+                    continue
+                length = math.hypot(dx, dy) * math.hypot(x, y)
+                if length and math.sqrt(.5) < (dx*x + dy*y) / length < 1:
+                    neighbors[uid].add(other)
+    return neighbors
+
+
 def normalize_shallow_branches(board, *, editable_ids, budget_s=30):
     """Replace acute generated endpoint joins with native-clear 45-degree legs.
 
@@ -151,41 +184,55 @@ def normalize_shallow_branches(board, *, editable_ids, budget_s=30):
     """
     import math
     from collections import defaultdict
+    from .interface_launches import current_launch_inventory
     from smilepcb.native_worker import snapshot
     from smilepcb.routing_style import octile_paths
     from smilepcb.routing_copper import uncovered
     from .local_router import LocalRouter,xy,vec
     if type(budget_s) not in (int,float) or not math.isfinite(budget_s) or not 0<budget_s<=45:
         raise ValueError('Junction cleanup budget must be positive and at most45 seconds')
-    stop=time.monotonic()+budget_s;before=snapshot(board);coverage=dict(before['tracks']);editable=set(editable_ids)
+    stop = time.monotonic() + budget_s
+    before = snapshot(board)
+    editable = set(editable_ids)
     if editable-before['tracks'].keys():raise ValueError('Unknown editable routing object')
-    tracks={t.m_Uuid.AsString():t for t in board.GetTracks()};ends=defaultdict(list)
-    for uid,t in tracks.items():
-        if t.GetClass()!='PCB_TRACK':continue
-        for point in (xy(t.GetStart()),xy(t.GetEnd())):ends[t.GetNetname(),t.GetLayer(),point].append(uid)
+    tracks = {t.m_Uuid.AsString(): t for t in board.GetTracks()}
+    neighbors = _shallow_neighbors(tracks, editable, stop)
+    live = {uid: tracks[uid] for uid in neighbors}
+    # uncovered() only considers straight copper of matching net, side and
+    # width. Preserve those exact integer tests on the much smaller groups.
+    coverage = defaultdict(dict)
+    if live:
+        for uid, item in before['tracks'].items():
+            if item['class'] == 'PCB_TRACK':
+                coverage[item['net'], item['layer'], item['width']][uid] = item
+    # A fork shares the immutable KiCad obstacles. Reinsert only the remaining
+    # candidates and actual new legs, excluding the track under consideration.
+    fixed = None
+    ports = current_launch_inventory()
+    held = ports and (ports.repair_reserved or ports.ports.keys() - ports.resolved)
+    if time.monotonic() >= stop:
+        raise TimeoutError('Junction cleanup deadline exhausted')
+    if len(live) > 1 and not held and not board.Zones():
+        fixed = LocalRouter(board, deadline=stop, ignored_copper=live)
     added=[];removed=[];changes=0
-    for uid in sorted(editable):
+    for uid in sorted(neighbors):
         if time.monotonic()>=stop:raise TimeoutError('Junction cleanup deadline exhausted')
-        t=tracks.get(uid)
-        if t is None or t.IsLocked() or t.GetClass()!='PCB_TRACK':continue
-        a,b=xy(t.GetStart()),xy(t.GetEnd());dx,dy=b[0]-a[0],b[1]-a[1]
-        if not dx or not dy or abs(dx)==abs(dy):continue
-        net=t.GetNetname();layer=t.GetLayer();width=t.GetWidth();shallow=False
-        for joint,far in ((a,b),(b,a)):
-            v=(far[0]-joint[0],far[1]-joint[1])
-            for other_id in ends[net,layer,joint]:
-                other=tracks.get(other_id)
-                if other is None or other_id==uid:continue
-                q=xy(other.GetEnd()) if xy(other.GetStart())==joint else xy(other.GetStart())
-                w=(q[0]-joint[0],q[1]-joint[1]);length=math.hypot(*v)*math.hypot(*w)
-                if length and math.sqrt(.5)<(v[0]*w[0]+v[1]*w[1])/length<1:shallow=True
-        if not shallow:continue
-        oracle=LocalRouter(board,deadline=stop,ignored_copper={uid})
+        if neighbors[uid].isdisjoint(tracks):
+            continue
+        t = tracks[uid]
+        a, b = xy(t.GetStart()), xy(t.GetEnd())
+        net, layer, width = t.GetNetname(), t.GetLayer(), t.GetWidth()
+        if fixed is None:
+            oracle = LocalRouter(board, deadline=stop, ignored_copper={uid})
+        else:
+            oracle = fixed.with_live_segments(
+                (item for key, item in live.items() if key != uid), deadline=stop, checks_only=True)
         old=t.GetEffectiveShape(layer);contacts={}
         for cell in oracle.cells(old.BBox()):
             for key,shape,other_net,_ in oracle.buckets[layer].get(cell,()):
                 if key!=uid and other_net==net and key not in contacts and p.SHAPE.Collide(old,shape,0):contacts[key]=shape
-        existing=[value for key,value in coverage.items() if key!=uid]
+        group = coverage[net, layer, width]
+        existing = [value for key, value in group.items() if key != uid]
         choices=[]
         for path in octile_paths(a,b):
             shapes=[p.SHAPE_SEGMENT(vec(x),vec(z),width) for x,z in zip(path,path[1:])]
@@ -199,11 +246,18 @@ def normalize_shallow_branches(board, *, editable_ids, budget_s=30):
         if not choices:continue
         _,pieces=min(choices,key=lambda v:v[0])
         if time.monotonic()>=stop:raise TimeoutError('Junction cleanup deadline exhausted')
-        board.Delete(t);tracks.pop(uid);coverage.pop(uid);removed.append(uid)
+        live.pop(uid)
+        board.Delete(t)
+        tracks.pop(uid)
+        group.pop(uid)
+        removed.append(uid)
         for item in pieces:
             segment=p.PCB_TRACK(board);segment.SetStart(vec(item['start']));segment.SetEnd(vec(item['end']))
             segment.SetLayer(layer);segment.SetWidth(width);segment.SetNet(board.FindNet(net));board.Add(segment)
-            new_id=segment.m_Uuid.AsString();added.append(new_id);coverage[new_id]=item
+            new_id = segment.m_Uuid.AsString()
+            added.append(new_id)
+            group[new_id] = item
+            live[new_id] = segment
         changes+=1
     return {'changes':changes,'removed_ids':removed,'added_ids':added}
 

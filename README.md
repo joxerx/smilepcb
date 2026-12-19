@@ -13,7 +13,7 @@ MX hot-swap switches and optional SK6812MINI-E per-key RGB.
 
 [![Explore the routing replay with both copper layers visible](docs/images/routing-replay.png)](https://joxerx.github.io/smilepcb/?play=1)
 
-Step through a KLE layout and four saved PCB states from each 1.4.0 build.
+Step through a KLE layout and four saved PCB states from each 1.4.1 build.
 Switch layers, isolate a trace group or zoom in on the STM32. The animation
 reveals changes between saved states. It runs in your browser without
 installing KiCad or starting a new build.
@@ -28,25 +28,25 @@ position and reuse connections that clear the final components.
 The [example command](#build-from-kle) enables these options.
 The standard profile remains the default. See the [routing guide](docs/reference-style-routing.md).
 
-[Compare the STM32 bundles side by side](docs/qualification/1.4.0-bundles.png)
+[Compare the STM32 bundles side by side](docs/qualification/1.4.1-bundles.png)
 
 ### Two builds from KLE
 
-The [qualification report](docs/qualification/1.4.0.json) records the inputs,
+The [qualification report](docs/qualification/1.4.1.json) records the inputs,
 options and full build times through QMK. Both two-layer projects passed
 independent KiCad checks with zero ERC findings, DRC findings, open connections,
 warnings and schematic mismatches under the
 [documented rule scope](docs/workflows/stm32.md#rule-scope).
 
-| Layout | 1.3.0 | 1.4.0 | Peak RSS (1.4.0) | Vias | Grouped length | Copper |
+| Layout | 1.4.0 | 1.4.1 | Peak RSS (1.4.1) | Vias | Grouped length | Copper |
 | --- | ---: | ---: | ---: | ---: | ---: | --- |
-| ANSI61 RGB | 5:19 | **5:30** | 1378 MiB | 394 | 55.3% | [Layers](docs/qualification/1.4.0-ansi61.png) · [STM32](docs/qualification/1.4.0-ansi61-stm32.png) |
-| Compact68 RGB | 5:09 | **5:07** | 1694 MiB | 431 | 53.6% | [Layers](docs/qualification/1.4.0-compact68.png) · [STM32](docs/qualification/1.4.0-compact68-stm32.png) |
+| ANSI61 RGB | 5:30 | **5:14** | 1159 MiB | 394 | 55.3% | [Layers](docs/qualification/1.4.1-ansi61.png) · [STM32](docs/qualification/1.4.1-ansi61-stm32.png) |
+| Compact68 RGB | 5:07 | **5:10** | 1503 MiB | 431 | 53.6% | [Layers](docs/qualification/1.4.1-compact68.png) · [STM32](docs/qualification/1.4.1-compact68-stm32.png) |
 
-Each time covers one completed run. Earlier attempts hit timeouts in
-resource monitoring or placement and are excluded. The 1.4.0 builds shared a machine with
-other jobs. The 1.3.0 builds ran one at a time with the same CLI options.
-These timings are indicative only.
+Both builds reproduced the 1.4.0 footprint positions, tracks, vias and QMK
+binaries. Each time covers one full run. The 1.4.1 builds ran sequentially,
+while the 1.4.0 builds shared a machine with other jobs. The times are
+observations under different loads.
 The process-tree RSS samples can miss peaks shorter than one second.
 Time limits may change which placement finishes first.
 
@@ -75,9 +75,9 @@ Follow the [STM32 setup guide](docs/workflows/stm32.md).
 
 Export a complete KLE JSON array from KLE or KLE-ng. SmilePCB accepts
 rectangular MX keys in the [supported sizes](docs/workflows/stm32.md#inputs-and-run).
-**New in 1.4.0** · Use [rotated KLE clusters](docs/workflows/stm32.md#rotated-clusters)
-for angled key groups and staggered columns on one STM32 board. Existing
-layouts keep their build commands and defaults.
+**New in 1.4.1** · Matrix and RGB traces can follow the angle of a
+[rotated KLE cluster](docs/workflows/stm32.md#rotated-clusters). The router
+reads the angle from the layout. No new flags are required.
 The build still needs explicit tool paths, the pinned public donor directory
 and a new output directory.
 

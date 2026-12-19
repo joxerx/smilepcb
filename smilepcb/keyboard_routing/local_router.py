@@ -4,6 +4,7 @@ This adds candidate copper only. Complete KiCad DRC and exact original-object
 preservation remain mandatory. It is not a fabrication acceptance shortcut.
 """
 from copy import copy
+from collections import ChainMap
 import math
 import time
 from smilepcb.native_worker import p
@@ -33,6 +34,15 @@ def paths(a,b,*,octile_only=False):
             y=a[1]+sign*offset;x=a[0]+sign*offset
             yield [a,(a[0],y),(b[0],y),b]
             yield [a,(x,a[1]),(x,b[1]),b]
+
+
+class _SegmentBuckets(ChainMap):
+    """Overlay for a bounded segment trial. Copy a bucket only when index() writes it."""
+    def setdefault(self, key, default=None):
+        local, base = self.maps
+        if key not in local:
+            local[key] = base[key].copy() if key in base else default
+        return local[key]
 
 
 class LocalRouter:
@@ -104,19 +114,28 @@ class LocalRouter:
     def indexed_segments(self):
         return self._quality_tracks.values()
 
-    def with_live_segments(self, segments, *, deadline):
+    def with_live_segments(self, segments, *, deadline, checks_only=False):
         """Copy the copper buckets for one segment-only edit of a fixed scene.
 
         Holes, pads, edges and outline remain fixed for the entire sweep.
         Reapply the same native and generation floors as in a fresh build.
+        A checks-only view borrows the fixed scene for contacts and clearance
+        queries. Do not retain it across edits or use it to emit copper.
         """
-        if self.port_policy is not None or self.board.Zones():
-            raise ValueError('Segment forks require a fixed scene without ports or zones')
+        # A completed launch inventory has neither a first-contact constraint
+        # nor a reserved departure. Never fork a live or repair-held policy.
+        if self.board.Zones() or (self.port_policy is not None and
+                                  (not checks_only or self.port_policy.launch_indices)):
+            raise ValueError('Segment forks require a fixed scene without live ports or zones')
         router = copy(self)
         router.deadline = deadline
         router.added = []
-        router.buckets = {layer: {cell: entries.copy() for cell, entries in cells.items()}
-                          for layer, cells in self.buckets.items()}
+        if checks_only:
+            router.buckets = {layer: _SegmentBuckets({}, cells)
+                              for layer, cells in self.buckets.items()}
+        else:
+            router.buckets = {layer: {cell: entries.copy() for cell, entries in cells.items()}
+                              for layer, cells in self.buckets.items()}
         router.net_clearances = self.net_clearances.copy()
         router._quality_tracks = self._quality_tracks.copy()
         router._bundle_ranker = None

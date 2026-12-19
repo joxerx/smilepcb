@@ -8,26 +8,44 @@ import pytest
 import sexpdata
 
 
-@pytest.fixture(scope="module")
-def joint_report(tmp_path_factory):
+def run_probe(output, case):
     interpreter = os.environ.get("SMILEPCB_KICAD_PYTHON")
     if not interpreter:
         pytest.skip("Select native KiCad interpreter")
     root = Path(__file__).resolve().parents[1]
     runtime = Path(os.environ.get("SMILEPCB_CONTROL_RUNTIME", str(root)))
-    output = tmp_path_factory.mktemp("native-joint-repair") / "cases"
     environment = {**os.environ, "PYTHONPATH": os.pathsep.join(
         (str(runtime), str(Path(sexpdata.__file__).parent)))}
     result = subprocess.run(
         [interpreter, "-B", str(Path(__file__).with_name("native_joint_repair_probe.py")),
-         "--source", str(runtime), "--output", str(output), "--case", "all", "--budget-s", "82"],
+         "--source", str(runtime), "--output", str(output), "--case", case, "--budget-s", "82"],
         cwd=root, env=environment, capture_output=True, text=True, timeout=360)
     # A completed behavioral failure still writes its evidence and is asserted
     # by the relevant test below. Native crashes remain fixture setup failures.
     assert result.returncode in (0, 1), result.stdout + result.stderr
-    report = json.loads((output / "result.json").read_text())
+    return json.loads((output / "result.json").read_text())
+
+
+@pytest.fixture(scope="module")
+def joint_report(tmp_path_factory):
+    report = run_probe(tmp_path_factory.mktemp("native-joint-repair") / "cases", "all")
     assert set(report["cases"]) == {"base", "changed", "protected"}, report
     return report
+
+
+def test_joint_repair_commits_two_targets_after_restoring_one_shared_blocker(tmp_path):
+    result = run_probe(tmp_path / "cases", "group")["cases"]["group"]
+    assert result["fixture_native_preflight"]
+    assert result["accepted_as_expected"]
+    assert result["shared_blocker_group"]
+    assert all(result["audit"]["checks"].values()), result["audit"]["checks"]
+
+
+def test_failed_saved_group_proof_rolls_back_both_files_and_uses_single_target_fallback(tmp_path):
+    result = run_probe(tmp_path / "cases", "group-rollback")["cases"]["group-rollback"]
+    assert result["exact_group_rollbacks"] > 0
+    assert result["single_target_fallback"]
+    assert all(result["audit"]["checks"].values()), result["audit"]["checks"]
 
 
 @pytest.mark.parametrize("case", ["base", "changed"])

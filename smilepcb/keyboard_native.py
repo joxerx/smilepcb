@@ -655,6 +655,13 @@ def _run(request,*,preflight_elapsed_s=0):
         if 'include_nets' in request:nets&=set(request['include_nets'])
         router=KeyboardRouter(board,deadline=time.monotonic()+remaining_budget(45),compact=True,reserved_shapes=reserved_shapes,
                               track_width_nm=request.get('track_width_nm'))
+        model = Path(request['board']).parent/'.smilepcb-keyboard.json'
+        if model.is_file():
+            from smilepcb.keyboard_routing.cluster_axes import cluster_axes
+            layout = json.loads(model.read_text())['layout']
+            if layout.get('rgb'):
+                axes = cluster_axes(layout['keys'])
+                router.led_axes = {'LED'+str(i): group for i,group in axes.items()}
         router.grid_step=request.get('grid_step_nm',1000000)
         router.attempt_counts=request.get('attempt_counts',{})
         router.heuristic_weight=3;router.connection_budget_s=request.get('connection_budget_s',2)

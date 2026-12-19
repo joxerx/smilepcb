@@ -156,6 +156,14 @@ KLE rows can therefore describe one electrical row. Labels such as `0,2`
 do not assign matrix coordinates. Check the inferred keycodes and replace
 `KC_NO` entries in `keyboard.json` before using the firmware.
 
+In 1.4.1, the router uses the local axes of rotated key groups to plan
+matrix lanes and per-key RGB connections. For example, on a board with
+two angled halves, a long row can follow each half at its own angle.
+The finishing pass can move a bend so nearby RGB and matrix traces run
+parallel while keeping their endpoints fixed. Short connections at pads,
+obstacles and transitions between clusters can still follow the board
+axes. Review both layers in KiCad.
+
 The full rotated outline of each key must fit the board envelope. The
 workflow builds a single rectangular board with one controller. Key
 spacing, room for the controller and available GPIOs still limit routing.

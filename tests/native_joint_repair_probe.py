@@ -23,7 +23,7 @@ def write_json(path, value):
 
 
 def case_spec(name):
-    if name not in ('base', 'changed', 'protected'):
+    if name not in ('base', 'changed', 'protected', 'group', 'group-rollback'):
         raise ValueError('Unknown independent case')
     changed = name == 'changed'
     return {
@@ -32,7 +32,8 @@ def case_spec(name):
                  'field': 'stagger_lane' if changed else 'column_probe',
                  'guard': 'fixed_screen' if changed else 'barrier_probe',
                  'plane': 'return_sheet' if changed else 'plane_mesh',
-                 'short_bus': 'maintenance_feed' if changed else 'auxiliary_supply'},
+                 'short_bus': 'maintenance_feed' if changed else 'auxiliary_supply',
+                 **({'second_target': 'second_signal'} if name.startswith('group') else {})},
         'short_bus_translation_mm': [.5, 11.5] if changed else [0, 0],
         'shield_side': 'right' if changed else 'left',
         'protect_gate': name == 'protected',
@@ -139,6 +140,10 @@ def construct(folder, spec, api):
     target, field, guard = (spec['nets'][k] for k in ('target', 'field', 'guard'))
     pad('signal_a', target, (2.2, 10), (2.8, .4), p.F_Cu)
     pad('signal_b', target, (9.8, 10), (2.8, .4), p.F_Cu)
+    if 'second_target' in spec['nets']:
+        second = spec['nets']['second_target']
+        pad('second_a', second, (2.2, 10.6), (2.8, .2), p.F_Cu)
+        pad('second_b', second, (9.8, 10.6), (2.8, .2), p.F_Cu)
     pad('field_top', field, (6, 2), (.4, .4), p.F_Cu)
     pad('field_bottom', field, (6, 18), (.4, .4), p.F_Cu)
     pad('field_branch', field, (4.4, 9), (.4, .4), p.F_Cu)
@@ -282,16 +287,25 @@ def audit_case(project, metadata, result, before_groups, before_pads, api):
     removed = set(before['tracks']) - set(after['tracks'])
     added = set(after['tracks']) - set(before['tracks'])
     groups, pads, index = graph_sets(board, spec['nets'].values(), time.monotonic() + 8, p, copper_graph)
-    target = {metadata['pad_ids'][k] for k in ('signal_a', 'signal_b')}
-    target_before = [q for q in before_groups if q & target]
-    if len(target_before) != 2:
-        raise ValueError('Fixture did not start with two target components')
-    expected = {frozenset(q - removed) for q in before_groups if q - removed and not q & target}
-    expected.add(frozenset().union(*target_before) - removed)
+    target_pairs = [('signal_a', 'signal_b')]
+    if spec['case'] == 'group':
+        target_pairs.append(('second_a', 'second_b'))
+    if spec['case'] == 'group-rollback' and result['pad_groups_missing'].get(spec['nets']['target']):
+        target_pairs = [('second_a', 'second_b')]
+    targets = [{metadata['pad_ids'][key] for key in pair} for pair in target_pairs]
+    expected = {frozenset(group - removed) for group in before_groups if group - removed}
+    expected_pads = set(before_pads)
+    for target in targets:
+        target_before = {q for q in expected if q & target}
+        if len(target_before) != 2:
+            raise ValueError('Fixture did not start with two components per target')
+        expected.difference_update(target_before)
+        expected.add(frozenset.union(*target_before))
+        target_pad_before = {q for q in expected_pads if q & target}
+        expected_pads.difference_update(target_pad_before)
+        expected_pads.add(frozenset.union(*target_pad_before))
     old_members = frozenset().union(*expected)
     observed = {frozenset(q & old_members) for q in groups if q & old_members}
-    target_pad_before = {q for q in before_pads if q & target}
-    expected_pads = (set(before_pads) - target_pad_before) | {frozenset().union(*target_pad_before)}
     field_ids = [metadata['pad_ids'][k] for k in ('field_top', 'field_bottom', 'field_branch')]
     branch_ids = [metadata['track_ids'][k] for k in ('pad_branch', 'padless_spur')]
     proofs = {
@@ -302,7 +316,7 @@ def audit_case(project, metadata, result, before_groups, before_pads, api):
         'footprints_and_pads_exact': after['footprints'] == before['footprints'],
         'every_retained_component_exact': observed == expected,
         'every_other_pad_partition_exact': set(pads) == expected_pads,
-        'target_saved_connected': len({index[u] for u in target}) == 1,
+        'target_saved_connected': all(len({index[u] for u in target}) == 1 for target in targets),
         'real_branch_and_padless_spur_rejoined': len({index[u] for u in field_ids + branch_ids}) == 1,
         'new_copper_attached': bool(added) and all(q & old_members for q in groups if q & added),
     }
@@ -319,7 +333,7 @@ def audit_case(project, metadata, result, before_groups, before_pads, api):
         clearance = clearance and bool(legal)
     proof.assert_unchanged()
     proofs['independent_saved_full_union_clearance'] = clearance
-    participating_nets = {spec['nets']['target'], spec['nets']['field']}
+    participating_nets = {spec['nets'][k] for k in ('target', 'field', 'second_target') if k in spec['nets']}
     participating_back = [q for u, q in after['tracks'].items()
                           if u in added and q['net'] in participating_nets
                           and q['class'] == 'PCB_TRACK' and q['layer'] == p.B_Cu]
@@ -525,11 +539,43 @@ def audit_short_bus_tail(folder, metadata, saved_audit, api):
     return report
 
 
+def reject_group_after_reload(run, request, original, targets):
+    from unittest.mock import patch
+    from smilepcb.keyboard_routing import joint_repair_native
+
+    publish = joint_repair_native.publish_verified
+    rejected = []
+
+    class LateRejection(ValueError):
+        pass
+
+    def reject(board, receipt, candidate, contract, verify):
+        written_nets = {shape['net'] for shape in contract['prerequisite_tracks'].values()}
+        if not targets <= written_nets:
+            return publish(board, receipt, candidate, contract, verify)
+
+        def fail_after_reload():
+            verify()
+            assert all(path.read_bytes() != content for path, content in original.items())
+            raise LateRejection('Injected failure after grouped saved proof')
+
+        try:
+            return publish(board, receipt, candidate, contract, fail_after_reload)
+        except LateRejection:
+            assert all(path.read_bytes() == content for path, content in original.items())
+            rejected.append(True)
+            raise
+
+    with patch.object(joint_repair_native, 'publish_verified', reject):
+        result = run(request)
+    return result, len(rejected)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--case', choices=['base', 'changed', 'protected', 'all'], default='all')
+    parser.add_argument('--case', choices=['base', 'changed', 'protected', 'group', 'group-rollback', 'all'], default='all')
     parser.add_argument('--budget-s', type=float, default=82)
     args = parser.parse_args()
     if not 0 < args.budget_s <= 82:
@@ -665,7 +711,11 @@ def main():
                 write_json(folder / 'request.json', request)
                 print(json.dumps({'case': name, 'stage': 'public-joint-repair', 'board': str(board_path)}), flush=True)
                 row['product_operation_called'] = True
-                result = run(request)
+                if name == 'group-rollback':
+                    target_nets = {metadata['spec']['nets'][k] for k in ('target', 'second_target')}
+                    result, row['exact_group_rollbacks'] = reject_group_after_reload(run, request, original, target_nets)
+                else:
+                    result = run(request)
                 write_json(folder / 'native-result.json', result)
                 row['native_result'] = result
                 if metadata['spec']['expected_accepted']:
@@ -673,9 +723,22 @@ def main():
                     if row['accepted_as_expected']:
                         row['audit'] = audit_case(project, metadata, result, groups, pads,
                             (p, snapshot, copper_graph, verify_native, load, FrozenProofRouter, saved_via_clear_cached))
-                        row['future_plane_audit'] = audit_future_plane(folder, metadata, (p, snapshot, copper_graph))
-                        row['short_bus_audit'] = audit_short_bus_tail(folder, metadata, row['audit'], (p, snapshot, copper_graph))
-                        row['passed'] = row['audit']['passed'] and row['future_plane_audit']['passed'] and row['short_bus_audit']['passed']
+                        row['passed'] = row['audit']['passed']
+                        if name == 'group':
+                            accepted = next(attempt for attempt in result['attempts'] if attempt['accepted'])
+                            row['shared_blocker_group'] = (
+                                set(accepted.get('target_nets', ())) == {metadata['spec']['nets'][k] for k in ('target', 'second_target')}
+                                and accepted.get('shared_blockers') == [metadata['track_ids']['gate']])
+                            row['passed'] &= row['shared_blocker_group']
+                        elif name == 'group-rollback':
+                            accepted = next(attempt for attempt in result['attempts'] if attempt['accepted'])
+                            row['single_target_fallback'] = ('target_nets' not in accepted
+                                and len(target_nets & result['pad_groups_missing'].keys()) == 1)
+                            row['passed'] &= bool(row['exact_group_rollbacks']) and row['single_target_fallback']
+                        else:
+                            row['future_plane_audit'] = audit_future_plane(folder, metadata, (p, snapshot, copper_graph))
+                            row['short_bus_audit'] = audit_short_bus_tail(folder, metadata, row['audit'], (p, snapshot, copper_graph))
+                            row['passed'] &= row['future_plane_audit']['passed'] and row['short_bus_audit']['passed']
                     else:
                         row['rejected_files_exact'] = all(path.read_bytes() == content for path, content in original.items())
                 else:

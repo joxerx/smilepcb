@@ -365,6 +365,17 @@ def route_components(board,router,nets,*,interface_refs=(),required_pad_ids=None
             'points_nm':points,'layer':layer,'connection_deadline':end,'reason':'blocked'}
         try:
             router.deadline=end
+            axes = getattr(router, 'led_axes', None)
+            if axes:
+                from .cluster_axes import common_angle, local_link
+                angle = common_angle(*(axes.get(nodes[i]['item'].GetParentFootprint().GetReference()) for i in indices))
+                if angle:
+                    router.deadline = started + .65 * (end-started)
+                    if local_link(router, *points, angle, layer, net):
+                        proposal.update(reason='connected', angle_deg=angle)
+                        router.last_search={'reason':'connected', 'proposal':'local-led-axes'}
+                        return True, proposal
+                    router.deadline = end
             path=None if router.expired() else router.leg(*points,layer,net)
             if router.expired():proposal['reason']='connection_deadline'
             elif path is not None:

@@ -251,8 +251,18 @@ def refine(board, field, *, owned, protected, deadline):
             break
         bundles.extend(changed)
     contacts = _prune(board, state['tracks'], field, owned, protected, removed, roles)
+    tilted, continued, transitions = [], [], []
+    if field.get('frame_pads'):
+        from .tilted_native import align, extend
+        fresh = {t.m_Uuid.AsString() for t in board.GetTracks()} - state['tracks'].keys()
+        tilted = align(board, field, owned | fresh, protected, removed, roles, deadline-3, deferred)
+        fresh = {t.m_Uuid.AsString() for t in board.GetTracks()} - state['tracks'].keys()
+        continued, transitions = extend(board, field, owned | fresh, protected, removed,
+                                        roles, deadline-3, deferred)
+        removed.intersection_update(state['tracks'])
     if removed:
         board.BuildConnectivity()
         if board.Zones() and not p.ZONE_FILLER(board).Fill(board.Zones()):
             raise ValueError('Corner cleanup plane refill failed')
-    return dict(candidates=len(work), rewrites=rewrites, bundles=bundles, contacts=contacts), removed, roles
+    return dict(candidates=len(work), rewrites=rewrites, bundles=bundles, contacts=contacts, tilted=tilted,
+                continued=continued, row_transitions=transitions), removed, roles

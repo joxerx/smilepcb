@@ -36,7 +36,7 @@ def make(case):
     return board,columns
 
 def main():
-    ap=argparse.ArgumentParser();ap.add_argument('case',choices=['connected','access','failure','exception']);ap.add_argument('output',type=Path);args=ap.parse_args()
+    ap=argparse.ArgumentParser();ap.add_argument('case',choices=['connected','access','failure','exception','recovery']);ap.add_argument('output',type=Path);args=ap.parse_args()
     select_generation_profile('dsn-process-v2');board,columns=make(args.case);before=snapshot(board);deadline=time.monotonic()+25
     original_commit=field.commit_plan;original_connect=matrix.KeyboardRouter.connect
     worlds=[];events=[];first_track_ids=set();first_via_ids=set();result={};report=None
@@ -72,9 +72,8 @@ def main():
         return value
     def connect(router,a,b):
         remember(router,a.GetNetname(),'fallback')
-        if a.GetNetname()=='COL_A' and args.case=='failure':
+        if a.GetNetname()=='COL_A' and args.case in ('failure','recovery'):
             assert first_track_ids,'Failure must follow real first-interval copper'
-            dirty_launches()
             return False
         value=original_connect(router,a,b)
         if a.GetNetname()=='COL_A':
@@ -82,6 +81,19 @@ def main():
                 if t.m_Uuid.AsString() in before['tracks']:continue
                 (first_via_ids if isinstance(t,p.PCB_VIA) else first_track_ids).add(t.m_Uuid.AsString())
         return value
+    # A rejected grid search still has a legal two-via bridge. Exercise
+    # recovery separately and inject a terminal failure at the last attempt.
+    original_bridge=field._column_event_bridge
+    def bridge(router,a,b,layer,net):
+        plan=original_bridge(router,a,b,layer,net)
+        if net=='COL_A' and args.case in ('failure','recovery'):
+            assert plan is not None and plan['vias']
+            result['bridge_reached']=True
+            if args.case=='failure':
+                dirty_launches()
+                return None
+        return plan
+    field._column_event_bridge=bridge
     field.commit_plan=commit;matrix.KeyboardRouter.connect=connect
     with reserve_launches([]):
         try:
@@ -90,13 +102,20 @@ def main():
         except ValueError as error:
             if args.case!='exception' or str(error)!='Injected column search exception':raise
             result['exception']=str(error)
-        finally:field.commit_plan=original_commit;matrix.KeyboardRouter.connect=original_connect
+        finally:
+            field._column_event_bridge=original_bridge
+            field.commit_plan=original_commit;matrix.KeyboardRouter.connect=original_connect
         inventory=current_launch_inventory();assert not inventory.ports and not inventory.resolved and not inventory.repair_reserved
     after=snapshot(board)
     if args.case=='exception':assert first_via_ids and after==before;result['rollback_exact']=True
     else:
         expected={'COL_B'} if args.case=='failure' else set(columns)
         assert {q['net'] for q in report['columns'] if q['complete']}==expected,report
+        if args.case in ('failure','recovery'):
+            assert result['bridge_reached']
+        if args.case=='recovery':
+            first=next(q for q in report['columns'] if q['net']=='COL_A')
+            assert any(q.get('fallback')=='event-rail-corner-vias' for q in first['column_intervals'])
         if args.case=='access':
             accessed=next(q for q in report['columns'] if q['net']=='COL_B')
             assert accessed['access_vias'] and accessed['access_ids'],'External access must emit native copper before rebuilding'

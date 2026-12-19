@@ -66,10 +66,19 @@ def plan_path(router, a, b, layer, target_layer, net):
     return None
 
 
-def _search(router,starts,targets,net,*,boundary=None,preview=False):
+def _search(router,starts,targets,net,*,boundary=None,preview=False,frame=None):
+    # A local search has one pair of free pad centres. Costs, headings and
+    # compression stay in lattice coordinates. Every physical query uses nm
+    # in the original board, including ports and the last admission check.
+    if frame is not None and (boundary is not None or getattr(router,'path_policy',None)
+                              or getattr(router,'grid_origin_nm',None) is not None):
+        raise ValueError('Local lattice requires unconstrained pad endpoints')
     if not starts or len(starts)>128 or len(targets)>128 or boundary is None and not targets:
         raise ValueError('Expected bounded component terminals')
     quality=getattr(router,'quality',current_quality())
+    if frame is not None and not quality.bend_penalty_nm:
+        from smilepcb.routing_quality import quality_profile
+        quality=quality_profile('turns')
     directional=bool(quality.bend_penalty_nm) or boundary is not None or getattr(router,'path_policy',None) is not None
     def state_with_heading(cell,incoming):
         return (*cell,incoming) if directional else cell
@@ -119,10 +128,12 @@ def _search(router,starts,targets,net,*,boundary=None,preview=False):
                 heuristic_cache[key]=max(0,min(x-left+cap,right-x+cap,y-top+cap,bottom-y+cap))
         return heuristic_cache[key]
     policy=getattr(router,'path_policy',None)
-    octile_only=uses_exchange_geometry(getattr(router,'generation',None)) or policy is not None
+    octile_only=frame is not None or uses_exchange_geometry(getattr(router,'generation',None)) or policy is not None
     track_width=getattr(router,'track_width',p.FromMM(.2))
     integrated_ports=getattr(router,'clear_checks_grid_ports',False)
     def clear_segment(a,b,layer):
+        if frame:
+            a,b=frame.native(a),frame.native(b)
         ports=None if integrated_ports else getattr(router,'port_policy',None)
         if ports is not None and not ports.accepts_segment(a,b,layer,net,getattr(router,'track_width',150000)):
             return False
@@ -163,6 +174,8 @@ def _search(router,starts,targets,net,*,boundary=None,preview=False):
         return heading(path[-2],path[-1])
     def penalty(x,y,layer,via=False):
         if avoidance is None:return 0
+        if frame:
+            x,y=frame.native(x),frame.native(y)
         key=(x,y,layer,via) if x<=y else (y,x,layer,via)
         if key not in penalty_cache:
             shape=(p.SHAPE_CIRCLE(vec(x),router.via_width//2) if via else
@@ -200,7 +213,7 @@ def _search(router,starts,targets,net,*,boundary=None,preview=False):
                               ((1,0),(-1,0),(0,1),(0,-1),(1,1),(1,-1),(-1,1),(-1,-1)))
         ports=getattr(router,'port_policy',None)
         radius_fn=getattr(ports,'access_radius_nm',None)
-        radius=radius_fn(a,layer,net,getattr(router,'track_width',150000)) if radius_fn else 0
+        radius=radius_fn(frame.native(a) if frame else a,layer,net,getattr(router,'track_width',150000)) if radius_fn else 0
         if radius:
             cells=math.ceil(radius/step)
             # Rounding an off-grid terminal can shorten a proposed lead;
@@ -234,6 +247,9 @@ def _search(router,starts,targets,net,*,boundary=None,preview=False):
                 path=[point];layer=state[2]
         if target!=path[-1]:path.extend(edge_path(path[-1],target,layer)[1:])
         legs.append((layer,compressed(path)))
+        if frame:
+            legs=[(side,[frame.native(q) for q in points]) for side,points in legs]
+            vias=[frame.native(q) for q in vias]
         return legs,vias
     def departure_clear(identity,here,layer,shape):
         # First contact permits only the final emitted track. Rounded caps
@@ -319,18 +335,19 @@ def _search(router,starts,targets,net,*,boundary=None,preview=False):
             if avoidance is not None:
                 length+=penalty(here,point,layer)
             options.append((state_with_heading(nxt,direction),length,history))
-        if here not in via_cache:
+        via_point=frame.native(here) if frame else here
+        if via_point not in via_cache:
             ports=getattr(router,'port_policy',None)
-            via_cache[here]=(ports is None or ports.accepts_via(here,net,router.via_width)) and router.via_clear(here,net)
-        if via_cache[here] and all(distance(here,old)>=spacing and planned_vias_clear(router,here,old) for old in history):
+            via_cache[via_point]=(ports is None or ports.accepts_via(via_point,net,router.via_width)) and router.via_clear(via_point,net)
+        if via_cache[via_point] and all(distance(via_point,old)>=spacing and planned_vias_clear(router,via_point,old) for old in history):
             other=p.B_Cu if layer==p.F_Cu else p.F_Cu
             via_penalty=sum(penalty(here,here,l,True) for l in (p.F_Cu,p.B_Cu))
-            options.append((state_with_heading((state[0],state[1],other),None),via_cost+via_penalty,history|{here}))
+            options.append((state_with_heading((state[0],state[1],other),None),via_cost+via_penalty,history|{via_point}))
         for nxt,length,new_history in options:enqueue(nxt,cost+length,identity,new_history)
     router.last_search={'expanded':expanded,'states':len(costs),'elapsed_budget_exhausted':time.monotonic()>=stop,
                         'rejected_completions':rejected_completions,
                         'routing_quality':quality.name,
-                        'goal_states':len(goals),'terminal_origin_nm':list(origin),
+                        'goal_states':len(goals),'terminal_origin_nm':list(frame.native(origin) if frame else origin),
                         'reason':('search_budget' if time.monotonic()>=stop else 'expansion_budget' if expanded>=limit else 'frontier_exhausted') if end is None else 'plan_found'}
     if end is None:return False
     legs,vias=reconstruct(end,b)
@@ -345,7 +362,7 @@ def _search(router,starts,targets,net,*,boundary=None,preview=False):
         router.last_search['plan_legs']=len(legs)
         return False
     router.last_search['reason']='connected'
-    router.last_plan={'legs':legs,'vias':vias,'exit_nm':b,'exit_layer':legs[-1][0]}
+    router.last_plan={'legs':legs,'vias':vias,'exit_nm':frame.native(b) if frame else b,'exit_layer':legs[-1][0]}
     if preview:
         return bool(vias) or any(len(points)>1 for _,points in legs)
     mark=len(router.added)

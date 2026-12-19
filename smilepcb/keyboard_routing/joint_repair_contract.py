@@ -24,7 +24,49 @@ class NativeRepairResult(dict):
         return self
 
 
-def replace_field(before, after, contract, *, removed, generated_ids, protected_ids, new_roles):
+def _transfer_rows(before, after, changes, removable, fresh):
+    """Prove two fixed pad rays and one global axis before transferring local frames."""
+    from .tilted_bundles import unit, dot
+
+    def chain(contract, ids, allowed, binding):
+        if len(ids)!=3 or len(set(ids))!=3 or not set(ids)<=allowed:
+            raise ValueError('Row transition lacks disjoint owned triples')
+        allowed.difference_update(ids)
+        ends = []
+        for u in ids:
+            t = contract['tracks'][u]
+            if (t['class']!='PCB_TRACK' or t['locked'] or contract['roles'][u]!='row_link'
+                    or (t['net'],t['layer'],t['width'])!=binding):
+                raise ValueError('Row transition changed conductor')
+            ends.append({tuple(t['start']),tuple(t['end'])})
+        a,b,c = ends
+        if any(len(pair)!=2 for pair in ends) or len(a&b)!=1 or len(b&c)!=1 or a&c:
+            raise ValueError('Row transition must be one open chain')
+        return [next(iter(pair)) for pair in (a-b,a&b,b&c,c-b)]
+
+    frames = after.get('frame_pads', {})
+    for old, new in changes:
+        if len(old)!=3 or not set(old)<=frames.keys() or not set(old)<=removable:
+            raise ValueError('Missing source frame')
+        pair = frames[old[0]]
+        if any(frames[u]!=pair for u in old):
+            raise ValueError('Cannot cross row frames')
+        t = before['tracks'][old[0]]
+        binding = t['net'], t['layer'], t['width']
+        a,b,c,d = chain(before, old, removable, binding)
+        e,f,g,h = chain(after, new, fresh, binding)
+        if ((a,d)!=(e,h) or (f[0]!=g[0] and f[1]!=g[1])
+                or dot(unit(a,b),unit(e,f))<1-1e-10
+                or dot(unit(d,c),unit(h,g))<1-1e-10
+                or dot(unit(b,c),unit(f,g))<=0):
+            raise ValueError('Invalid row transition rays or axis')
+        for u in old:
+            del frames[u]
+        for u in (new[0],new[2]):
+            frames[u] = list(pair)
+
+
+def replace_field(before, after, contract, *, removed, generated_ids, protected_ids, new_roles, row_transitions=()):
     from .field_contract import validate
     validate(before, contract)
     removed=set(removed);old=before['tracks'];new=after['tracks']
@@ -51,6 +93,8 @@ def replace_field(before, after, contract, *, removed, generated_ids, protected_
     result['tracks']={u:deepcopy(new[u]) for u in result['roles']}
     result['prerequisite_tracks']={u:deepcopy(q) for u,q in contract.get('prerequisite_tracks',{}).items() if u not in removed}
     result['prerequisite_tracks'].update({u:deepcopy(new[u]) for u in sorted(added-set(new_roles))})
+    if row_transitions:
+        _transfer_rows(contract, result, row_transitions, affected & set(generated_ids), set(new_roles))
     validate(after,result)
     return result
 
@@ -72,11 +116,24 @@ def require_components(obligations, after_groups, *, added=()):
 
 
 def require_partitions(before, after, target_ids):
-    before={frozenset(q) for q in before};after={frozenset(q) for q in after};target=frozenset(target_ids)
-    if not target or set().union(set(),*before)!=set().union(set(),*after):raise ValueError('Pad inventory changed')
-    touched={q for q in before if q&target}
-    if len(touched)<2 or set().union(set(),*touched)!=target:raise ValueError('Target omits complete original pad components')
-    if after!=(before-touched)|{target}:raise ValueError('Target incomplete or another pad partition changed')
+    require_partition_merges(before, after, (target_ids,))
+
+
+def require_partition_merges(before, after, targets):
+    before = {frozenset(group) for group in before}
+    after = {frozenset(group) for group in after}
+    if set().union(*before) != set().union(*after):
+        raise ValueError('Pad inventory changed')
+    expected = before.copy()
+    for ids in targets:
+        target = frozenset(ids)
+        touched = {group for group in before if group & target}
+        if len(touched) < 2 or not touched <= expected or set().union(*touched) != target:
+            raise ValueError('Target omits complete original pad components or overlaps another target')
+        expected.difference_update(touched)
+        expected.add(target)
+    if after != expected:
+        raise ValueError('Target incomplete or another pad partition changed')
 
 
 def publish_verified(board_path, receipt_path, board_bytes, receipt, verify):
