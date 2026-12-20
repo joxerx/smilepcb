@@ -151,6 +151,10 @@ width,height=map(lambda x:round(x*1e6),cfg['layout']['size_mm'])
 outline=(-1800000,-1800000,width+1800000,height+1800000)
 def inside(shape):
  b=bbox(shape);return outline[0]<=b[0] and outline[1]<=b[1] and b[2]<=outline[2] and b[3]<=outline[3] and board_region.Contains(vector((b[0]+b[2])//2,(b[1]+b[3])//2))
+# Only the advisory envelope can yield to directly coupled capacitors.
+# Bank access strips, field runways and physical shapes stay active.
+core_reservation=object()
+local_bypasses=set()
 def clear(objects,*,led_mounts=None):
  for obj in objects:
   owner=obj.m_Uuid.AsString() if isinstance(obj,p.FOOTPRINT) else None
@@ -179,6 +183,7 @@ def clear(objects,*,led_mounts=None):
      if not (bound_mount and within and mounted):return False
     for other,b,kind,name,source_owner in entries:
      if owner is not None and source_owner==owner:continue
+     if source_owner is core_reservation and obj.GetReference() in local_bypasses:continue
      # Only the exact supported poses may retain their own aperture relation.
      # Conductors below never receive this exception.
      if bound_mount and kind=='edge' and source_owner==own_aperture:continue
@@ -395,7 +400,7 @@ if pose:
   for halo in envelopes:
    left,top,right,bottom=halo['box'];reserve=p.SHAPE_POLY_SET();reserve.NewOutline()
    for x,y in ((left,top),(right,top),(right,bottom),(left,bottom)):reserve.Append(x,y)
-   add_shape(reserve,halo['layer'],'body')
+   add_shape(reserve,halo['layer'],'body',owner=core_reservation)
   result['bank_access_halo']={'strips':halos,'core_envelopes':envelopes,'bank_access_depth_nm':depth,'requested_radius_nm':request.get('_core_envelope_radius_nm'),'envelope_radius_nm':envelope_radius,'purpose':'bounded available-space auxiliary placement guidance; not copper'}
   if search.get('field_runways'):
    cfg['field_runways']=search['field_runways']
@@ -425,10 +430,23 @@ if pose:
  fanout_frame=tuple(round(v*1e6) for v in result['fanout_placement_reservation']['bounds_mm']) if 'fanout_placement_reservation' in result else None
  core_exit_frame_nm=core_exit_bounds_nm(core,footprint_type=p.FOOTPRINT,fanout_bounds_nm=fanout_frame)
  result['core_exit_bounds_nm']=list(core_exit_frame_nm)
+ from smilepcb.stm32.field_runways import BYPASS_PINS,bypass_origin
  supports={};failed=None
+ owners={o.GetReference():o for o in core if isinstance(o,p.FOOTPRINT)}
+ def bypass_pin(ref):
+  if not request.get('_core_bank_halo') or ref not in BYPASS_PINS:return {}
+  target=BYPASS_PINS[ref];owner=owners.get(target[0])
+  if owner is None:return {}
+  pad=owner.FindPadByNumber(target[1])
+  if pad is None:return {}
+  pos=pad.GetPosition()
+  return {target:(pad.GetNetname(),(pos.x,pos.y))}
  for part in sorted(aux,key=lambda d: d['ref']!='J_UDB'):
   if part['ref']=='J_UDB' and controls['fixed_pose'] is not None:part['side']=controls['fixed_pose']['side']
   elif part['ref']=='J_UDB':part['side']=board.GetLayerName(next(o for o in core if isinstance(o,p.FOOTPRINT) and o.GetReference()=='U_MCU').GetLayer())
+  anchor=bypass_pin(part['ref'])
+  if anchor and BYPASS_PINS[part['ref']][0]=='U_MCU':
+   part['side']='B.Cu' if owners['U_MCU'].GetLayer()==p.F_Cu else 'F.Cu'
   fp=loaded(part);old=fp.GetPosition();fp.Move(vector(-old.x,-old.y))
   preferred=(pose['origin_nm'][0]+round(part['pcb'][0]*1e6),pose['origin_nm'][1]+round(part['pcb'][1]*1e6))
   placed_refs={item['ref'] for item in parts}|set(supports)
@@ -437,7 +455,11 @@ if pose:
             for neighbour in board.GetFootprints() if neighbour.GetReference() in placed_refs
             for d in neighbour.Pads() if d.GetNumber()]
   preferred,anchor_nets=support_signal_preference(own_pads,contacts,set(cfg['plane_nets']),preferred)
-  if cfg.get('field_runways') and not anchor_nets:
+  target=bypass_origin(part['ref'],own_pads,anchor)
+  if target:
+   preferred,anchor_nets=target
+   if BYPASS_PINS[part['ref']][0]=='U_MCU':local_bypasses.add(part['ref'])
+  elif cfg.get('field_runways') and not anchor_nets:
    from smilepcb.stm32.field_runways import supply_origin
    preferred,anchor_nets=supply_origin(own_pads,contacts,preferred)
   if part['ref']=='J_UDB' and controls['fixed_pose'] is None:
@@ -454,6 +476,7 @@ if pose:
    placement={'origin_nm':fixed['origin_nm'],'rotation_deg':fixed['rotation_deg']} if clear([fp]) else None
    preferred=tuple(fixed['origin_nm']);diagnostic={'trials':1,'fixed_pose':True}
   else:placement,diagnostic=pack([fp],preferred)
+  owners[part['ref']]=fp
   supports[part['ref']]={'pose':placement,'preferred_nm':list(preferred),'signal_anchor_nets':anchor_nets,**diagnostic}
   if not placement:failed=part['ref'];break
   add_obstacles(fp)

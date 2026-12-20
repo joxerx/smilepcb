@@ -33,11 +33,22 @@ def elbow(a,b,first=False):
     return offset(a,dx,dy) if first else offset(b,-dx,-dy)
 
 
+class Geometry:
+    @staticmethod
+    def accepts_path(path):
+        return all(a==x or b==y or abs(a-x)==abs(b-y) for (a,b),(x,y) in zip(path,path[1:]))
+
+
+class InsetReturns(Geometry):
+    via_angle_step = 45
+
+
 class Spines:
     def __init__(self,project,request):
         cfg = request['cfg']
         spec = cfg['spine_plan']
         self.spec = spec
+        self.inset = spec.get("inset",False)
         self.x,self.y = spec['center']
         self.rows = spec['rows']
         self.keys = {q['id']:q for q in cfg['layout']['keys']}
@@ -88,6 +99,13 @@ class Spines:
         self.split_edge = any(key['size_u'][1]>1 for key in self.keys.values())
         self.right_edge = self.W+(1.36 if self.split_edge else .95)
         self.border = cfg['outline']
+        self.framed = 'cuts' in spec
+        if self.framed:
+            from smilepcb.stm32.frame import draw_frame
+            draw_frame(self)
+            return
+        self.left_edge = -.95
+        self.bottom = self.H+1.35
         for a,z in zip(self.border,self.border[1:]+self.border[:1]):
             e = p.PCB_SHAPE(b)
             e.SetShape(p.SHAPE_T_SEGMENT)
@@ -129,12 +147,12 @@ class Spines:
         self.pcb.Add(v)
         return pt
 
-    def around(self,start,end,width,parallel=()):
+    def around(self,start,end,width,parallel=(),*,inboard=False):
         """Chamfer the common run around physical stabilizer apertures."""
         x,y = start
         right = end[0]
         if x>right:
-            return self.around(end,start,width,parallel)[::-1]
+            return self.around(end,start,width,parallel,inboard=inboard)[::-1]
         taps = []
         for (u,v),radius in sorted(self.holes):
             if parallel and self.spec.get('east_pitch',LANE) < LANE and x<u<right:
@@ -162,7 +180,7 @@ class Spines:
                 continue
             if not x<u<right or abs(y-v)>radius+width/2+.28:
                 continue
-            top = v+math.copysign(radius+width/2+.28,y-v)
+            top = v+math.copysign(radius+width/2+.28,-1 if inboard else y-v)
             if abs(y-top)<.001:
                 continue
             # Shared mitres are spaced along the diagonal normal as well.
@@ -175,11 +193,41 @@ class Spines:
                          (u+shoulder,top),(u+shoulder+d,y)])
         return [start,*taps,end]
 
+    def cross_rank(self, a, b, axis, width, *, supply=False):
+        """Pass data inboard and the LED rail outboard of stabilizer holes."""
+        if not self.inset or not self.holes:
+            return self.transition(a,b,axis)
+        if supply:
+            path = [a]
+            for (x,y), radius in sorted(self.holes):
+                gap = radius + width / 2 + .28
+                if a[0] < x < b[0] and abs(a[1]-y) < gap:
+                    shoulder = .65 * radius
+                    level = y + gap
+                    length = level - a[1]
+                    path.extend([(x-shoulder-length,a[1]),(x-shoulder,level),
+                                 (x+shoulder,level),(x+shoulder+length,a[1])])
+            return [*path,b]
+        if a[1] == b[1]:
+            return self.around(a,b,width)
+        # Keep the diagonal off the drill and the mitres of the horizontal leg.
+        half = abs(a[1]-b[1])/2
+        for (x,y), radius in self.holes:
+            if a[0]<x<b[0] and min(abs(a[1]-y),abs(b[1]-y)) < radius+width/2+.28:
+                pad = half + radius + width/2 + .35
+                if abs(axis-x)<pad:
+                    axis=x+math.copysign(pad,axis-x)
+        left=(axis-half,a[1])
+        right=(axis+half,b[1])
+        return [*self.around(a,left,width),*self.around(right,b,width)]
+
     def cell(self,k,sign):
         i = str(k)
         led,cap = 'LED'+i,'C_LED'+i
         a,b = self.pad('SW'+i,2),self.pad('D'+i,2)
         self.trace('KEY'+i,B,.2,a,elbow(a,b,True),b)
+        if self.inset and k in self.spec['local_led']:
+            return offset(self.pad(led,3),0,1.72 if sign==1 else -1.36)
         a = self.pad(led,3)
         tap = offset(a,0,1.72 if sign==1 else -1.36)
         self.trace(POWER,B,.32,a,self.pad(cap,1))
@@ -209,6 +257,13 @@ class Spines:
         self.trace(self.chain[lower],B,.18,source,at(-4.4,13.955),at(-2.2,11.755),
                    at(4.5,11.755),at(6.10,10.155),at(6.10,5.43),at(5.10,4.43),led(key,2))
 
+    @staticmethod
+    def transition(a,b,axis):
+        # A staircase shared by the row, supply bus and LED data.
+        dy=abs(b[1]-a[1])
+        if dy<1e-6:return a,b
+        return a,(axis-dy/2,a[1]),(axis+dy/2,b[1]),b
+
     def ranks(self):
         def led(k,pin):
             return self.pad('LED'+str(k),pin)
@@ -220,6 +275,10 @@ class Spines:
             r = len(self.rows)-1-order
             s = 1 if order%2==0 else -1
             row = 'ROW'+str(r)
+            if self.framed:
+                from smilepcb.stm32.frame import edge_cell
+                edge_cell(self,line,s,order)
+                line = line[1:]
             tall = [i for i in line if self.keys[i]['size_u'][1] > 1]
             taps = {i:self.cell(i,s) for i in line}
             if tall:
@@ -233,6 +292,18 @@ class Spines:
                 previous = None
             width = .44 if s==1 else .36
             for i,j in zip(line,line[1:]):
+                if self.inset:
+                    if j in self.spec['local_led'][1::2]:
+                        continue
+                    axis = (self.keys[i]['center_mm'][0]+self.keys[j]['center_mm'][0])/2
+                    self.trace(row,B,.20,*self.transition(diode(i),diode(j),axis))
+                    # Keep the normal gap around a row tap through 45 degree bends.
+                    extra=(math.sqrt(2)-1)*abs(taps[i][1]-diode(i)[1])
+                    shift=math.copysign(extra,taps[i][1]-taps[j][1]) if s<0 else 0
+                    self.trace(POWER,B,width,*self.cross_rank(taps[i],taps[j],axis+shift,width,supply=True))
+                    a,b = (led(i,4),led(j,2)) if s>0 else (led(i,2),led(j,4))
+                    self.trace(self.chain[i if s>0 else j],B,.18,*self.cross_rank(a,b,axis,.18))
+                    continue
                 if not order and diode(i)[0]<self.x<diode(j)[0]:
                     self.cross_controller(i,j)
                     continue
@@ -253,23 +324,34 @@ class Spines:
                         tap = self.via(POWER,taps[k],.6)
                         self.trace(POWER,F,.52,tap,(tap[0],self.H+1.35))
                     continue
+                if self.framed and k==left:
+                    q=self.via(POWER,(PITCH,taps[k][1]),.6)
+                    self.trace(POWER,B,width,taps[k],q)
+
+                    continue
                 q = self.via(POWER,(4.4 if x<0 and order else x,taps[k][1]),.6)
                 if q[0]!=x:
                     self.trace(POWER,F,.52,q,(x,q[1]))
                 self.trace(POWER,B,width,*self.around(taps[k],q,width))
-            ends.append(taps[left][1])
+            ends.append((taps[left][1],taps[right][1]))
             entry,exit_key = (left,right) if s==1 else (right,left)
-            if previous is not None:
+            if previous is not None and not (self.framed and s==1):
                 a,b = led(previous,4),led(entry,2)
-                x = .4 if s==1 else self.W-.4
+                x = self.border[2][0]-.44 if self.framed else (.4 if s==1 else self.W-.4)
                 self.trace(self.chain[previous],B,.18,
                            *self.around(a,(x+s*1.3,a[1]),.18),
                            (x,a[1]-1.3),(x,b[1]+1.3),(x+s*1.3,b[1]),b)
             previous = exit_key
-        y = self.H+1.35
-        for s,x in [(-1,-.95),(1,self.right_edge)]:
-            self.trace(POWER,F,.70,*[(x,v) for v in reversed(ends)],
-                       (x,y-1.6),(x-s*1.6,y),(self.x+5.9,y))
+        y = self.bottom
+        if self.framed:
+            self.trace(POWER,F,.60,(PITCH,ends[-1][0]),(PITCH,ends[0][0]))
+        for s,x in [(-1,self.left_edge),(1,self.right_edge)]:
+            if self.framed:
+                self.trace(POWER,F,.70,(x,ends[-1][1] if s>0 else 2.45),(x,y-.64),
+                           (x-s*.64,y),(self.x+5.9,y))
+            else:
+                self.trace(POWER,F,.70,*[(x,v[int(s>0)]) for v in reversed(ends)],
+                           (x,y-1.6),(x-s*1.6,y),(self.x+5.9,y))
 
     def cross_controller(self,i,j):
         """Leave two channels along the case edge for the split lower rank."""
@@ -336,9 +418,10 @@ class Spines:
 
     def columns(self):
         stations = {}
+        taps_y = {lane["column"]: lane["y"] for lane in self.spec["banks"]} if self.inset else {}
         lift = {}
         slots = {i:[] for i in range(len(self.spec['banks'])+1)}
-        for line in self.rows[:-1]:
+        for line in (self.rows if self.inset else self.rows[:-1]):
             for k in line:
                 slots[self.keys[k]['matrix'][1]].append(self.pad('SW'+str(k),1))
         for c,pads in slots.items():
@@ -373,6 +456,17 @@ class Spines:
                         lift[c] = shoulder+x1-x0
                         pads.extend([(x1,shoulder),(x0,lift[c])])
             stations[c]=pads[-1][0]
+            if c in taps_y:
+                # A wide bottom key leaves one column short and displaces the
+                # other. Land the via on its existing vertical or diagonal.
+                y = taps_y[c]
+                if pads[-1][1] < y:
+                    pads.append((pads[-1][0], y))
+                else:
+                    a, b = pads[-2:]
+                    turn = elbow(a, b)
+                    delta = max(0, y - turn[1])
+                    stations[c] = round(a[0] + math.copysign(delta, b[0] - a[0]), 6)
             for a,b in zip(pads,pads[1:]):
                 # Delay diagonal entry until the reverse LED aperture has cleared.
                 if b[1]-a[1] < PITCH/2:
@@ -385,6 +479,9 @@ class Spines:
                     self.trace('COL'+str(c),F,.2,a,q,elbow(q,b,True),b)
                 else:
                     self.trace('COL'+str(c),F,.2,a,elbow(a,b),b)
+        if self.inset:
+            from smilepcb.stm32.inset import taps
+            return taps(self,stations)
         self.fit_banks(stations)
         spans = []
         for lane in self.spec['banks']:
@@ -476,10 +573,16 @@ class Spines:
     def draw(self):
         self.ranks()
         self.columns()
+        if self.inset:
+            from smilepcb.stm32.inset import links
+            return links(self)
         self.north()
         self.usb()
 
     def supplies(self):
+        if self.inset:
+            from smilepcb.stm32.inset import power
+            return power(self)
         v = '+3V3'
         u = lambda i:self.pad('U_MCU',i)
         a = self.at
@@ -520,11 +623,7 @@ class Spines:
         self.trace('GND',F,.23,self.pad('U_RGB_POWER',2),ref)
         self.trace('GND',B,.23,self.pad('C_OUT',2),a(3.92,6.4),ref)
         self.trace('GND',B,.23,ref,a(4.62,7.85),self.pad('C_BULK',2))
-        # The timing capacitor lies beyond the switch. Use the small window
-        # between the regulator lands, outside the solder paste on both faces.
-        gnd = self.pad('C_RGB_CT',2)
-        return_via = self.via('GND',a(7.02,7.56))
-        self.trace('GND',F,.18,gnd,elbow(gnd,return_via),return_via)
+        # The +5V pass joins C_RGB_CT.2 to VIN. Never stitch it to GND.
         # Start the serial chain on the exposed side of the bottom rank.
         start = self.pad('R_RGB_OUTPUT',1)
         led = self.pad('LED'+str(self.rows[-1][0]),2)
@@ -539,12 +638,11 @@ class Spines:
         self.trace('RGB_0',B,.18,finish,led)
 
     def supports(self,deadline):
+        if self.inset:
+            from smilepcb.stm32.inset import finish
+            return finish(self,deadline)
         from smilepcb.keyboard_routing.local_router import LocalRouter
         from smilepcb.keyboard_routing.native_graph import route_components
-        class Geometry:
-            @staticmethod
-            def accepts_path(path):
-                return all(a==x or b==y or abs(a-x)==abs(b-y) for (a,b),(x,y) in zip(path,path[1:]))
         self.pcb.BuildConnectivity()
         for width,nets in [(.4,['+5V_RGB','+5V']),(.24,['+3V3']),
                            (.17,['RGB_BUFFER','RGB_CT','RGB_QOD','RGB_0','RGB_DATA',
@@ -586,7 +684,7 @@ class Spines:
             print('poured',step,file=sys.stderr,flush=True)
             if step==2:break
             router = LocalRouter(self.pcb,deadline=time.monotonic()+15,compact=True,
-                                 track_width_nm=180000)
+                                 track_width_nm=180000,path_policy=InsetReturns() if self.inset else None)
             router.grid_step = 200000
             count = stitch_zones(self.pcb,router,{'GND'})
             print('bridges',count,file=sys.stderr,flush=True)
@@ -599,6 +697,8 @@ def run(request):
     board = project/'keyboard.kicad_pcb'
     start = time.monotonic()
     spines = Spines(project,request)
+    if spines.inset:
+        spines.channel_solver = request['channel_solver']
     spines.draw()
     spines.supplies()
     spines.supports(min(start+request['budget_s'], time.monotonic()+90))

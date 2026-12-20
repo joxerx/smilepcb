@@ -34,6 +34,7 @@ def main():
     controller.add_argument('--controller-source',type=Path)
     controller.add_argument('--spine-first',action='store_true',
                             help='Experimental paired matrix trunks with a built-in STM32 and switched RGB')
+    build.add_argument('--inset-frame',type=Path,help='Mechanical cuts and socket centres relative to the first switch')
     build.add_argument('--auto-route', action='store_true',
                        help='Choose paired trunks or general routing from geometry. Requires --controller-source for fallback.')
     build.add_argument('--component-corridors',action='store_true',help='Experimental controller-local corridors; requires --unified-controller-plan')
@@ -76,6 +77,7 @@ def main():
             from .stm32.generate import generate_keyboard
             result = generate_keyboard(args.kle,args.config,args.tools,args.output,
                 controller_source=args.controller_source,**({'spine_first':True} if args.spine_first else {}),
+                **({'inset_frame':args.inset_frame} if args.inset_frame else {}),
                 **({'auto_route':True} if args.auto_route else {}),process_profile=args.process_profile,
                 usb_max_length_nm=args.usb_max_length_nm,component_corridors=args.component_corridors,
                 matrix_style=args.matrix_style,rgb=args.rgb,fast_finish=args.fast_finish,field_first=args.field_first,retain_field=args.retain_field,

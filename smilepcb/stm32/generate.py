@@ -138,9 +138,11 @@ def _choose_route(args, layout, out, input_hashes, tools, general):
     from smilepcb.keyboard_process import COMPACT_VIAS
     from smilepcb.keyboard_routing.spine_plan import SpineUnavailable
 
-    def select(engine, reason, rejected=False):
+    def select(engine, reason, rejected=False, placement=None):
         choice = dict(mode='auto', engine=engine, reason=reason, routing_quality=args.routing_quality,
                       rejected_attempt='rejected-spine' if rejected else None)
+        if placement:
+            choice['placement'] = placement
         (out/'selection.json').write_text(json.dumps(choice, indent=2)+'\n')
         print(f'Routing: {engine} ({reason})', file=sys.stderr, flush=True)
         return choice
@@ -155,19 +157,24 @@ def _choose_route(args, layout, out, input_hashes, tools, general):
         try:
             result = build(layout, out, input_hashes, tools, args)
         except SpineUnavailable as error:
+            if getattr(args, 'inset_frame', None):
+                raise  # Never discard a supplied mechanical outline.
             # Only move products of this attempt, never the input and source
             # snapshots. A rejected project must not be seen as the final one.
             rejected = (out/'finished').exists()
             if rejected:
                 failed = out/'rejected-spine'
                 failed.mkdir()
-                for name in ('finished', 'netlist.xml', 'routing.log', 'checks'):
+                for name in ('finished', 'netlist.xml', 'routing.log', 'checks', 'channel-solver'):
                     if (out/name).exists():
                         (out/name).rename(failed/name)
             choice = select('general', str(error), rejected)
         else:
-            choice = select('spine-first', 'Ordered trunks fit and passed validation')
+            choice = select('spine-first', 'Ordered trunks fit and passed validation',
+                            placement=result.get('placement'))
             return result, choice
+    if getattr(args, 'inset_frame', None):
+        raise SpineUnavailable('This build configuration cannot honor a mechanical frame')
     return general(), choice
 
 
@@ -232,7 +239,7 @@ def _execute(kle_file,config_file,tools_file,output,controller_source,args):
         raise
 
 
-def generate_keyboard(kle_file,config_file=None,tools_file=None,output=None,*,controller_source=None,spine_first=False,auto_route=False,rgb=False,
+def generate_keyboard(kle_file,config_file=None,tools_file=None,output=None,*,controller_source=None,spine_first=False,auto_route=False,rgb=False,inset_frame=None,
                       process_profile='fr4-2l-1oz-0p5-0p2',routing_quality=...,
                       completion_budget_s=3600,placement_attempts=8,placement_budget_s=220,coherent_via_banks=False,unified_controller_plan=False,component_corridors=False,usb_max_length_nm=...,matrix_style="standard",fast_finish=False,field_first=False,retain_field=False,trial_fill=False,search_lookahead=False):
     """Generate from KLE with an optional explicit keymap and require native/QMK proof."""
@@ -262,6 +269,9 @@ def generate_keyboard(kle_file,config_file=None,tools_file=None,output=None,*,co
         args.matrix_style = 'ordered'
         args.unified_controller_plan = args.component_corridors = args.coherent_via_banks = True
         fast_finish = trial_fill = True
+    if inset_frame and not (spine_first or auto_route):
+        raise ValueError('A mechanical frame requires --spine-first or --auto-route')
+    args.inset_frame = inset_frame
     args.spine_first = spine_first
     if spine_first:
         from smilepcb.keyboard_process import COMPACT_VIAS

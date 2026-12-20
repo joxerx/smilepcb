@@ -450,7 +450,7 @@ class LocalRouter:
         if self.compact:
             for origin in (a,b):
                 for radius in range(500000,2500001,100000):
-                    for degrees in range(0,360,15):
+                    for degrees in range(0,360,getattr(self.path_policy, "via_angle_step",15)):
                         angle=math.radians(degrees)
                         candidates.add((origin[0]+round(radius*math.cos(angle)),origin[1]+round(radius*math.sin(angle))))
         candidates=sorted(candidates,key=lambda v:distance(a,v)+distance(v,b))[:512 if self.compact else 128]

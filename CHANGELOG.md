@@ -2,6 +2,21 @@
 
 Changes are recorded here and on the GitHub Releases page.
 
+## 2.1.0 (2026-12-21)
+
+- Fit the STM32 and USB daughterboard connector between switch sockets on
+  compatible dense RGB grids. The inset router needs C++17. See
+  [the routing guide](docs/auto-route.md) for outline and fallback behavior.
+- Add separate VDDIO2 and VDDA reservoirs and guide support parts toward
+  supply pins on imported cores. Passive footprints can vary with placement.
+- Correct the TPS22917 timing capacitor connection to VIN. Check CT on any
+  earlier PCB before fabrication. Regenerate the whole project and review
+  [the assembly checklist](docs/compact-electrical.md) before substituting parts.
+- Add an [RGB build report](docs/qualification/2.1.0.json) for the three
+  bundled layouts. The boards have not been tested in hardware.
+- Known limitation on rotated layouts. Some builds can take longer and
+  produce shorter parallel runs near the controller than in 2.0.0.
+
 ## 2.0.0 (2026-12-20)
 
 - Add [`--auto-route`](docs/auto-route.md) to select a router from the layout

@@ -1,5 +1,7 @@
 """Fresh build using the pin-bank planner and the standard qualification tools."""
 import csv
+import shutil
+import subprocess
 import json
 from pathlib import Path
 from time import perf_counter
@@ -11,13 +13,33 @@ from ..keyboard_process import project_settings
 from ..keyboard_routing.generated_provenance import record_creation
 from ..lab_tools import rule_checks, worker
 from ..routing_checks import require_clean_rules
-from ..keyboard_routing.spine_plan import SpineUnavailable
+from ..keyboard_routing.spine_plan import NoControllerBay, SpineUnavailable
 from .spine_cells import compose
 
 
 def build(layout, out, input_hashes, tools, args):
     started = perf_counter()
-    cfg = compose(layout)
+    frame = getattr(args, 'inset_frame', None)
+    if frame:
+        cfg = compose(layout, inset_bay=True)
+    else:
+        try:
+            cfg = compose(layout)
+        except NoControllerBay:
+            if not getattr(args, 'auto_route', False):
+                raise
+            cfg = compose(layout, inset_bay=True)
+    inset = cfg.get('spine_plan', {}).get('inset', False)
+    if inset:
+        compiler = shutil.which('c++')
+        if not compiler:
+            raise SpineUnavailable('Inset routing requires a C++17 compiler')
+    if frame:
+        from .frame import fit_frame
+        frame_file = out/'inputs'/'frame.json'
+        frame_file.write_bytes(Path(frame).read_bytes())
+        fit_frame(cfg,json.loads(frame_file.read_bytes()))
+        input_hashes = {**input_hashes,'frame.json':digest(frame_file)}
     project = out/'finished'/'project'
     project.mkdir(parents=True)
     name = 'keyboard'
@@ -42,6 +64,11 @@ def build(layout, out, input_hashes, tools, args):
                    usb_max_length_nm=args.usb_max_length_nm,
                    budget_s=min(300,args.completion_budget_s))
     begin_route = perf_counter()
+    if inset:
+        helper = out/'channel-solver'
+        subprocess.run([compiler, '-std=c++17', '-O3', str(Path(__file__).with_name('channel.cpp')),
+                        '-o', str(helper)], check=True, timeout=60)
+        request['channel_solver'] = str(helper.resolve())
     routing = worker(Path(__file__).with_name('spine_native.py'),request,out/'routing.log',
                      timeout_s=request['budget_s']+10)
     if 'unavailable' in routing:
@@ -65,5 +92,7 @@ def build(layout, out, input_hashes, tools, args):
                   pcb_sha256=digest(board), routing=routing, rules=rules,
                   firmware=compiler, elapsed_s=perf_counter()-started,
                   route_s=end_route-begin_route, checks_s=begin_firmware-end_route)
+    if inset:
+        result['placement'] = 'inset'
     (out/'result.json').write_text(json.dumps(result,indent=2)+'\n')
     return result

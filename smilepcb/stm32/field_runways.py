@@ -34,6 +34,33 @@ def module_reservations(pads,count,center,layer,span,width):
     return obstacles
 
 
+# Physical owners in the F072CB / AP2112K / Mini-E circuit. These references
+# identify generator components. The coordinates come from the placed board.
+BYPASS_PINS = {
+    'C_VDDA_BULK': ('U_MCU', '9'),
+    'C_IO2_BULK': ('U_MCU', '36'),
+    'C_IN': ('U_REG', '1'),
+    'C_OUT': ('U_REG', '5'),
+    'C_RGB_BUF': ('U_RGB', '5'),
+    'C_RGB_IN': ('U_RGB_POWER', '1'),
+    'C_RGB_BULK': ('U_RGB_POWER', '6'),
+}
+
+
+def bypass_origin(ref, own, pins):
+    """Align the capacitor supply pad with its actual consumer before packing."""
+    target = BYPASS_PINS.get(ref)
+    if target is None or target not in pins:
+        return None
+    rail, position = pins[target]
+    if not rail.startswith('+'):
+        return None
+    for net, offset in own:
+        if net == rail:
+            return tuple(a - b for a, b in zip(position, offset)), [rail]
+    return None
+
+
 def supply_origin(own, contacts, fallback):
     """Prefer the nearest actual connection per rail. Multiple pads get one vote."""
     groups = defaultdict(list)

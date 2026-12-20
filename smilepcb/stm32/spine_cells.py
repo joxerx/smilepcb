@@ -11,6 +11,7 @@ CORE = {
     'C_OUT': (3.92,5.55,90,'B'), 'C_BULK': (6,8.75,0,'B'),
     'C_VDD1': (-4.7,-4.29,0,'B'), 'C_VDD2': (5.82,2.27,-90,'B'),
     'C_VDDA': (1.35,-7.75,-90,'B'), 'C_IO2': (-4.45,5.3,0,'B'),
+    'C_VDDA_BULK': (2.65,-7.75,-90,'B'), 'C_IO2_BULK': (-4.2,3.38,180,'F'),
     'C_NRST': (.05,-7.75,-90,'B'), 'C_VBAT': (-4.6,-3.35,0,'F'),
     'R_NRST': (.15,-4,90,'F'), 'R_BOOT': (-4.1,-.75,180,'F'),
     'TP1': (-8.5,.15,0,'F'), 'TP2': (-8.5,2.25,0,'F'),
@@ -25,13 +26,19 @@ CORE = {
 }
 
 
-def compose(layout):
-    ordered, spec = plan(layout)
+def compose(layout, *, inset_bay=False):
+    if inset_bay:
+        from .inset import split_plan, split_parts
+        ordered, spec = split_plan(layout)
+    else:
+        ordered, spec = plan(layout)
     cfg = design(ordered,controller_origin_mm=spec['center'],spines=True)
     by_ref = {q['ref']: q for q in cfg['parts']}
     def place(ref,x,y,rotation,side):
         q = by_ref[ref]
         q.update(pcb=[round(x,6),round(y,6)],rotation=rotation,side=side+'.Cu')
+        if inset_bay and ref in ('C_BULK', 'C_IO2_BULK'):
+            return  # Keep the 4.7 uF reservoirs in 0603 inside the MCU channel.
         if q['footprint'].startswith(('Capacitor_SMD:', 'Resistor_SMD:')):
             q['footprint'] = q['footprint'].replace('0603_1608','0402_1005')
     for ref,pose in CORE.items():
@@ -47,9 +54,11 @@ def compose(layout):
         by_ref['D'+i].update(footprint='Diode_SMD:D_SOD-323',value='1N4148WS')
         place('LED'+i,x,y+5.18,180 if forward else 0,'B')
         place('C_LED'+i,x+sign*4.9,y+5.18+sign*.75,180 if forward else 0,'B')
+    if inset_bay:
+        split_parts(spec,place)
     cfg['spine_plan'] = spec
     cfg['daughterboard']['case_usb_position'] = 'External daughterboard, case placement not qualified'
-    cfg['controller_bounds'] = [-9.2,-9.1,9.2,12]
+    cfg['controller_bounds'] = spec.get('bounds',[-9.2,-9.1,9.2,12])
     cfg['rgb_routing']['driver_position_mm'] = [round(a+b,6) for a,b in
                                                 zip(spec['center'],by_ref['R_RGB']['pcb'])]
     return cfg

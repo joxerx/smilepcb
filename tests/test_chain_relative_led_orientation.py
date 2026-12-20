@@ -31,26 +31,41 @@ def test_model_directed_same_row_data_pads_face_the_next_package(name,links):
     assert checked==links
 
 
+# Compared against 2.0.0 by reference. Only VDDA, the two additional
+# reservoirs, the CT return and the schematic slots changed.
+@pytest.mark.parametrize('name', ['ansi61', 'compact68', 'st40-grid48'])
+def test_supply_before_donor_import(name):
+    model = design(layout(name), controller_origin_mm=(120, 70))
+    parts = {p['ref']: p for p in model['parts']}
+    for ref, value in [('C_VDDA', '10nF'), ('C_VDDA_BULK', '1uF'), ('C_IO2_BULK', '4.7uF')]:
+        assert parts[ref]['nets'] == {'1': '+3V3', '2': 'GND'}
+        assert parts[ref]['value'] == value
+    if model['layout']['rgb']:
+        assert parts['C_RGB_CT']['nets'] == {'1': 'RGB_CT', '2': '+5V'}
+    else:
+        assert 'C_RGB_CT' not in parts
+
+
 @pytest.mark.parametrize('name,frozen_length,want',[
-    ('ansi61',1460.4814792382322,'3adb2ccce7d8218663a9cc7303697a49953b5145dcbffa5c6e27168c278f3b8d'),
-    ('compact68',1621.1105553356422,'f68b8d4318503fc63f9d325a269f04be850fcf49eaf6adcfbbfea95dcc4d4332'),
+    ('ansi61',1460.4814792382322,'3de1965250f70c9ff069704dcc1a1b2d4be748fea7e9bd32a8154a5cb63a7591'),
+    ('compact68',1621.1105553356422,'e4eda79b53953cfb9d832db61605f013234b60d31f8638be799d71f1d59e45da'),
 ])
-def test_model_changes_only_led_rotation_from_frozen_7f(name,frozen_length,want):
+def test_rgb_supply_model_excluding_led_rotation(name,frozen_length,want):
     source=layout(name);old=deepcopy(source);cfg=design(source,controller_origin_mm=(120,70))
     assert source==old
     for part in cfg['parts']:
         if part['symbol']=='KeyboardParts:MINI_E':part.pop('rotation')
     # Float summation differs at the last bits across Python versions. Check
     # the diagnostic estimate to sub-nanometre precision, then preserve the
-    # original frozen hash for every model field, including physical geometry.
+    # 2.1 supply snapshot for every model field, including physical geometry.
     assert cfg['rgb_routing']['estimated_path_mm']==pytest.approx(frozen_length,rel=0,abs=1e-9)
     cfg['rgb_routing']['estimated_path_mm']=frozen_length
     assert hashlib.sha256(json.dumps(cfg,sort_keys=True,separators=(',',':')).encode()).hexdigest()==want
 
 
-def test_no_rgb_model_is_unchanged_from_frozen_7f():
+def test_non_rgb_supply_model():
     cfg=design(layout('st40-grid48'),controller_origin_mm=(120,70))
-    assert hashlib.sha256(json.dumps(cfg,sort_keys=True,separators=(',',':')).encode()).hexdigest()=='c2d18250ec23084b278aa883f864a6be4d467ccc88fb008236e5f5ac7da58769'
+    assert hashlib.sha256(json.dumps(cfg,sort_keys=True,separators=(',',':')).encode()).hexdigest()=='8eb163b5cff72b68a6c83ddd2be9eb31ce31f1d776084f2889a6f8bffddf292f'
 
 
 def choose():

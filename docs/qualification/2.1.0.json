@@ -1,0 +1,276 @@
+{
+  "version": "2.1.0",
+  "stage": "stable",
+  "smilepcb_git_tree": "d1e1ecba7c0c386f6df59dee5b33288911561760",
+  "entrypoint": "smilepcb build",
+  "options": [
+    "--auto-route"
+  ],
+  "usb_max_length_mm": 20,
+  "scope": "Fresh RGB builds with the installed engine. ST40 grid uses the bundled KLE and a copy of the bundled config with rgb set to true. Default KLE outline. No hardware testing.",
+  "timing_scope": "Wall seconds from invocation through QMK, excluding independent checks. Local jobs overlapped. Each value is one observation under varying load.",
+  "memory_scope": "Sampled peak aggregate process RSS. Short peaks may be missed.",
+  "rules": {
+    "severity_all": true,
+    "schematic_parity": true,
+    "ignored_categories": [
+      "footprint_filters_mismatch",
+      "footprint_type_mismatch",
+      "missing_courtyard",
+      "track_not_centered_on_via",
+      "tuning_profile_track_geometries"
+    ]
+  },
+  "bundles": "Fraction of matrix length in parallel runs shared by three or more different nets with 0.280 to 0.601 mm pitch, pitch difference up to 0.061 mm and at least 2 mm of overlap. Count each section once per net. Near covers the first 30 mm of connected tracks from each STM32 matrix pad. Full covers the complete matrix.",
+  "trials": [
+    {
+      "fixture": "ansi61-rgb",
+      "inputs_sha256": {
+        "layout.kle.json": "1a94f6cef4e0539ffab3bcf7159daedde7c79d502bf1b561e7b93d7d3bedb214",
+        "keyboard.json": "30f37cef94e7a3279f43c0b5d07936d9b5bec2cfab819c19be8e82db08818464"
+      },
+      "board_sha256": "df823fe4968b91ab8c36221e360d1ecfa2f89095be9681d3df345eb7cd7c20ae",
+      "engine": "spine-first",
+      "placement": "standard",
+      "layers": 2,
+      "leds": 61,
+      "switches": 61,
+      "vias": 194,
+      "usb_mm": {
+        "USB_DP": 2.7910533905932735,
+        "USB_DM": 2.7910533905932735
+      },
+      "elapsed_s": 82.87,
+      "route_s": 13.36,
+      "checks_s": 50.04,
+      "sampled_peak_rss_mib": 1389,
+      "kicad": "10.0.7",
+      "independent_saved_copy": {
+        "erc": 0,
+        "drc": 0,
+        "unconnected": 0,
+        "schematic_parity": 0
+      },
+      "clean_qmk_build": true,
+      "qmk_runtime_commit_verified": false,
+      "qmk_bin_sha256": "fc127c245d53404c8ac86202f8b701acfa5ce4528512512e951b184eae417168",
+      "qmk_runtime_manifest_sha256": "2a7f77c2f99d8a6e249d3da2fba5dd8fadb0ea016287cbde8eb64fdb902e4b05",
+      "disabled_keycodes": 0,
+      "matrix_tracks_and_vias_match_2_0_0": true,
+      "matrix_groups": {
+        "near": {
+          "longest": {
+            "mm": 10.934,
+            "nets": [
+              "ROW0",
+              "ROW1",
+              "ROW2"
+            ],
+            "layer": "F.Cu",
+            "pitch_mm": [
+              0.559,
+              0.559
+            ]
+          },
+          "coverage": 58.6,
+          "grouped_mm": 359.9,
+          "total_mm": 614.02,
+          "grouped_nets": 17,
+          "measured_nets": 19,
+          "nets": 19,
+          "shared_turns": 9
+        },
+        "full": {
+          "longest": {
+            "mm": 63.539,
+            "nets": [
+              "COL11",
+              "COL12",
+              "COL13"
+            ],
+            "layer": "F.Cu",
+            "pitch_mm": [
+              0.41,
+              0.41
+            ]
+          },
+          "coverage": 22.2,
+          "grouped_mm": 803.27,
+          "total_mm": 3619.45,
+          "grouped_nets": 17,
+          "measured_nets": 19,
+          "nets": 19,
+          "shared_turns": 9
+        }
+      },
+      "bom_parts": 278,
+      "verified_pins": 731
+    },
+    {
+      "fixture": "compact68-rgb",
+      "inputs_sha256": {
+        "layout.kle.json": "ea69a2da65a975cc95151a43d34cce86a2ebbbd968d231720c4d3c51611f9623",
+        "keyboard.json": "0c6a77719c2a5fa5f7337d4c08e8ebcec9e150470007cb9d2993c12fe8ef92ae"
+      },
+      "board_sha256": "a070d2bc6f8facca5202b261da2b6456678f31e7811fa753422068f73f1ae8ec",
+      "engine": "spine-first",
+      "placement": "standard",
+      "layers": 2,
+      "leds": 68,
+      "switches": 68,
+      "vias": 211,
+      "usb_mm": {
+        "USB_DP": 2.7910533905932735,
+        "USB_DM": 2.7910533905932735
+      },
+      "elapsed_s": 102.75,
+      "route_s": 14.85,
+      "checks_s": 66.63,
+      "sampled_peak_rss_mib": 1513,
+      "kicad": "10.0.7",
+      "independent_saved_copy": {
+        "erc": 0,
+        "drc": 0,
+        "unconnected": 0,
+        "schematic_parity": 0
+      },
+      "clean_qmk_build": true,
+      "qmk_runtime_commit_verified": false,
+      "qmk_bin_sha256": "6c6e3bdbfd18254bc7f3444d3031c51c502b4a75f6da7c7ba269fbc26db8a288",
+      "qmk_runtime_manifest_sha256": "2a7f77c2f99d8a6e249d3da2fba5dd8fadb0ea016287cbde8eb64fdb902e4b05",
+      "disabled_keycodes": 1,
+      "matrix_tracks_and_vias_match_2_0_0": true,
+      "matrix_groups": {
+        "near": {
+          "longest": {
+            "mm": 10.934,
+            "nets": [
+              "ROW0",
+              "ROW1",
+              "ROW2"
+            ],
+            "layer": "F.Cu",
+            "pitch_mm": [
+              0.559,
+              0.559
+            ]
+          },
+          "coverage": 60.8,
+          "grouped_mm": 391.84,
+          "total_mm": 644.02,
+          "grouped_nets": 18,
+          "measured_nets": 20,
+          "nets": 20,
+          "shared_turns": 10
+        },
+        "full": {
+          "longest": {
+            "mm": 63.631,
+            "nets": [
+              "COL12",
+              "COL13",
+              "COL14"
+            ],
+            "layer": "F.Cu",
+            "pitch_mm": [
+              0.41,
+              0.41
+            ]
+          },
+          "coverage": 23.3,
+          "grouped_mm": 929.88,
+          "total_mm": 3986.4,
+          "grouped_nets": 18,
+          "measured_nets": 20,
+          "nets": 20,
+          "shared_turns": 10
+        }
+      },
+      "bom_parts": 306,
+      "verified_pins": 801
+    },
+    {
+      "fixture": "st40-grid48-rgb",
+      "inputs_sha256": {
+        "layout.kle.json": "1b001a7a849418a7cead6306014508ecf4c2963bb5679fa888b5520d2c7fffa9",
+        "keyboard.json": "747952ae7afeb0937ff2244827a8e37c2935eabb5ef8e3ceabe9920dc3cebbb8"
+      },
+      "board_sha256": "e52819b3e53d51ef20404e94043921bc894f45e03ff425029377fc37d55e6729",
+      "engine": "spine-first",
+      "placement": "inset",
+      "layers": 2,
+      "leds": 48,
+      "switches": 48,
+      "vias": 152,
+      "usb_mm": {
+        "USB_DP": 14.591053390593274,
+        "USB_DM": 14.591053390593274
+      },
+      "elapsed_s": 69.77,
+      "route_s": 14.36,
+      "checks_s": 32.07,
+      "sampled_peak_rss_mib": 786,
+      "kicad": "10.0.7",
+      "independent_saved_copy": {
+        "erc": 0,
+        "drc": 0,
+        "unconnected": 0,
+        "schematic_parity": 0
+      },
+      "clean_qmk_build": true,
+      "qmk_runtime_commit_verified": false,
+      "qmk_bin_sha256": "7078d98975589e81901bfc9174d53b3d4ad7ccf146132f336a3579389778d5a9",
+      "qmk_runtime_manifest_sha256": "2a7f77c2f99d8a6e249d3da2fba5dd8fadb0ea016287cbde8eb64fdb902e4b05",
+      "disabled_keycodes": 3,
+      "matrix_tracks_and_vias_match_2_0_0": null,
+      "matrix_groups": {
+        "near": {
+          "longest": {
+            "mm": 27.523,
+            "nets": [
+              "COL10",
+              "COL8",
+              "COL9"
+            ],
+            "layer": "B.Cu",
+            "pitch_mm": [
+              0.52,
+              0.52
+            ]
+          },
+          "coverage": 55.6,
+          "grouped_mm": 271.91,
+          "total_mm": 488.94,
+          "grouped_nets": 11,
+          "measured_nets": 15,
+          "nets": 16,
+          "shared_turns": 0
+        },
+        "full": {
+          "longest": {
+            "mm": 64.195,
+            "nets": [
+              "COL0",
+              "COL1",
+              "COL2"
+            ],
+            "layer": "B.Cu",
+            "pitch_mm": [
+              0.52,
+              0.52
+            ]
+          },
+          "coverage": 25.3,
+          "grouped_mm": 497.07,
+          "total_mm": 1967.42,
+          "grouped_nets": 11,
+          "measured_nets": 15,
+          "nets": 16,
+          "shared_turns": 0
+        }
+      },
+      "bom_parts": 226,
+      "verified_pins": 601
+    }
+  ]
+}

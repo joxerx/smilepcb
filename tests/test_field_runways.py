@@ -129,3 +129,19 @@ def test_retry_values_columns_beyond_both_launches_not_empty_edge_space():
     assert field.paired_lanes(dict(center,overflow=1)) == 0
     center['arms']['E']['x'] = center['arms']['E']['start']
     assert field.paired_lanes(center) == 0
+
+
+def test_bypass_preference_tracks_its_own_pin_on_shared_rails():
+    from smilepcb.stm32.field_runways import bypass_origin
+    pads = [('+3V3', (50, -20)), ('GND', (-50, 20))]
+    targets = {('U_MCU', '9'): ('+3V3', (10, 90)),
+               ('U_MCU', '36'): ('+3V3', (-50, 110)),
+               ('U_REG', '5'): ('+3V3', (200, 400)),
+               ('U_RGB', '5'): ('+5V', (30, 60))}
+    assert bypass_origin('C_VDDA_BULK', pads, targets) == ((-40, 110), ['+3V3'])
+    assert bypass_origin('C_IO2_BULK', pads, targets) == ((-100, 130), ['+3V3'])
+    assert bypass_origin('C_OUT', pads, targets) == ((150, 420), ['+3V3'])
+    assert bypass_origin('C_RGB_BUF', [('+5V', (5, 6))], targets) == ((25, 54), ['+5V'])
+    assert bypass_origin('C_RGB_BUF', pads, targets) is None
+    assert bypass_origin('C_RGB_CT', pads, targets) is None
+    assert bypass_origin('C_OUT', pads, {}) is None

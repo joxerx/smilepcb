@@ -18,6 +18,10 @@ class SpineUnavailable(ValueError):
     """Expected geometry or routing rejection. Do not use for tool failures."""
 
 
+class NoControllerBay(SpineUnavailable):
+    """An otherwise regular field lacks an open last-row seat."""
+
+
 def match(targets, positions):
     """Minimum squared displacement, with no lane inversion or reuse."""
     scores = [(0, ())] + [None] * len(targets)
@@ -110,7 +114,7 @@ def plan(layout):
             score = (abs(x-median(origins))+.5*abs(x-aim),abs(west-east),-reach)
             windows.append((score,split,x))
     if not windows:
-        raise SpineUnavailable('No central bay fits the controller and both banks')
+        raise NoControllerBay('No central bay fits the controller and both banks')
     _, mid, x = min(windows)
     y = levels[-1]-1.575
     banks = []

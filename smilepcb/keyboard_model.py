@@ -64,9 +64,13 @@ def design(layout, *, controller_origin_mm=None, spines=False):
         'SM04B-SRSS-TB / complete UDB C5-JSH', rotation=90)
     add('U_REG', 'Regulator_Linear:AP2112K-3.3', 'Package_TO_SOT_SMD:SOT-23-5',
         {'1':'+5V','2':'GND','3':'+5V','4':'NC_REG','5':'+3V3'}, (8, -4.3), no_connect=['4'])
+    # DS9826 fig. 13 and AN4080 p. 28. Both domains share +3V3 but
+    # their local reservoirs must stay with their respective supply pins.
     caps = [('C_IN','+5V','1uF',(12,-4.4),'F.Cu'), ('C_OUT','+3V3','1uF',(8,-4.4),'B.Cu'),
             ('C_VDD1','+3V3','100nF',(2.5,3),'B.Cu'), ('C_VDD2','+3V3','100nF',(-2.5,-3),'B.Cu'),
-            ('C_IO2','+3V3','100nF',(3,-2.5),'B.Cu'), ('C_VDDA','+3V3','100nF',(-3,2.5),'B.Cu'),
+            ('C_IO2','+3V3','100nF',(3,-2.5),'B.Cu'), ('C_VDDA','+3V3','10nF',(-3,2.5),'B.Cu'),
+            ('C_VDDA_BULK','+3V3','1uF',(-3,4.1),'B.Cu'),
+            ('C_IO2_BULK','+3V3','4.7uF',(3,-4.1),'B.Cu'),
             ('C_VBAT','+3V3','100nF',(-7,-3),'B.Cu'), ('C_BULK','+3V3','4.7uF',(12,-4.4),'B.Cu'),
             ('C_NRST','NRST','100nF',(-8,4.5),'B.Cu')]
     for ref, net, value, xy, side in caps:
@@ -84,8 +88,10 @@ def design(layout, *, controller_origin_mm=None, spines=False):
             {'1':'+5V','2':'GND','3':'RGB_ENABLE','4':'RGB_CT','5':'RGB_QOD','6':'+5V_RGB'},(29,-2))
         add('U_RGB','74xGxx:74AHCT1G126','Package_TO_SOT_SMD:SOT-23-5',
             {'1':'RGB_OUTPUT_ENABLE','2':'RGB_DATA','3':'GND','4':'RGB_BUFFER','5':'+5V'},(29,4),'SN74AHCT1G126DBV')
+        # TPS22917 DBV pin 4 is timed relative to VIN, not the ground plane.
+        add('C_RGB_CT','Device:C','Capacitor_SMD:C_0603_1608Metric',
+            {'1':'RGB_CT','2':'+5V'},(36,-2),'10nF')
         for ref, net, value, xy in [('C_RGB_IN','+5V','1uF',(23,-5)),
-                                     ('C_RGB_CT','RGB_CT','10nF',(36,-2)),
                                      ('C_RGB_BULK','+5V_RGB','10uF',(42,-2)),
                                      ('C_RGB_BUF','+5V','100nF',(23,5))]:
             add(ref,'Device:C','Capacitor_SMD:C_0603_1608Metric',{'1':net,'2':'GND'},xy,value)
@@ -131,7 +137,7 @@ def design(layout, *, controller_origin_mm=None, spines=False):
                 add('LED'+str(i),'LED:SK6812MINI-E',
                     'LED_SMD:LED_SK6812MINI-E_3.2x2.8mm_P1.5mm_ReverseMount',
                     {'1':'GND','2':'RGB_'+str(index),'3':'+5V_RGB','4':output},
-                    led_site(key),'SK6812MINI-E',side='B.Cu',
+                    led_site(key),'SK6812MINI-E-012',side='B.Cu',
                     no_connect=['4'] if index==count-1 else None,region='rgb')
             else:
                 add('LED'+str(i),LED_SYMBOL,'KeyboardParts:MINI_E',

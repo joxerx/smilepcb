@@ -18,16 +18,41 @@ matrix style. Use explicit mode to tune the individual planning switches.
 For a regular RGB field the selector tries the paired trunks with the built-in
 STM32 circuit. It uses a different component layout, BOM and GPIO map from
 the general engine. The general engine uses the supplied controller source.
-For example, the new ANSI61 and Compact68 builds use 1N4148WS diodes
-in SOD-323, 0402 passives and a 4.7 uF C_BULK. Review the BOM and power
-design before ordering. Use the parts, PCB and firmware from the same run.
+The built-in circuit uses 1N4148WS diodes in SOD-323. VDD and VDDIO2
+each have a 4.7 uF reservoir. VDDA uses 10 nF and 1 uF. Inset boards
+use 0603 for both 4.7 uF parts. Check the [assembly guide](compact-electrical.md)
+and BOM for the selected path. Keep the PCB and firmware from the same run.
+The general engine keeps the imported core's local capacitors. When the
+bank reservation is active, support parts use supply pin positions to
+guide placement while preserving the escape paths.
 
 For a compatible RGB layout, replace `--auto-route --controller-source "$DONOR"`
 with `--spine-first` to require the built-in circuit. This mode stops if it
 cannot route the board. It does not require the external controller source.
 
-Angled groups, no RGB, unsupported rank geometry, missing controller space
-or an incompatible process or quality profile go to the general engine.
+When the usual controller bay is missing, automatic routing can fit the
+STM32 between two sockets and the daughterboard connector between the
+sockets directly below. This keeps the normal KLE outline and uses both
+copper layers. The planner selects the gap from the available GPIO banks,
+bottom key widths and regular MX pitch. It accepts three or four complete
+level rows of 1u keys and allows horizontal 2u keys in the last row. The
+last row must leave a pair of adjacent 1u keys within reach of both banks.
+This path requires a C++17 compiler named `c++` on PATH. The build compiles
+the bundled local router in its own output directory. Successful builds
+record `"placement": "inset"` in `selection.json`.
+
+A KLE input describes switch positions, not case geometry. For an explicit
+mechanical outline on this path, supply `--inset-frame frame.json`. Its
+`grid` is the sorted list of switch centre pairs in mm relative to the
+top-left switch. Each entry in `cuts` is a line (two points) or an arc
+(start, midpoint, end) in the same coordinates. This option is intended for
+tight regular frames. It refuses to fall back to another outline. Check
+connector access, switch bodies, component heights and case clearance on
+the actual hardware.
+
+Angled groups, no RGB, unsupported geometry, no suitable bay or inset gap,
+a missing inset compiler or an incompatible process or quality profile
+go to the general engine when no frame was specified.
 For angled groups automatic routing defaults to the legacy cost profile
 (no added penalty per bend). An explicit `--routing-quality turns` takes
 precedence. This cost setting leaves USB, clearance and acceptance checks intact.

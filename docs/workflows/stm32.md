@@ -2,8 +2,9 @@
 
 Use `smilepcb build` or the local MCP tool `generate_keyboard`. The
 [ordered routing guide](../reference-style-routing.md) explains the matrix
-and controller geometry. The [2.0.0 report](../qualification/2.0.0.json)
-covers the ANSI61 and Compact68 RGB fixtures.
+and controller geometry. The [2.1.0 report](../qualification/2.1.0.json)
+covers ANSI61, Compact68 and the ST40-derived 4x12 fixture with RGB.
+The [assembly guide](../compact-electrical.md) describes the power changes.
 
 ## External tools
 
@@ -125,9 +126,29 @@ Use `compact68` or `st40-grid48` when copying the other examples. Keep the ST40
 [SOURCES notice](../../smilepcb/stm32/inputs/st40-grid48/SOURCES.md) with redistributed
 fixture inputs. ST40 selects 48 individual 1u positions, omits the optional
 overlapping 2u position and disables RGB. The generated board uses SmilePCB
-hardware. Both RGB examples used `--auto-route` and the default 20 mm USB limit.
+hardware. All three RGB trials used `--auto-route` and the default 20 mm USB limit.
 
-### Automatic routing in 2.0.0
+To reproduce the dense example, use the same tools and controller source
+as above. Install a C++17 compiler as `c++` on PATH. Start in a fresh directory
+and review the three disabled keycodes before flashing. This run uses the normal
+KLE outline. Only use `--inset-frame` with a separate mechanical drawing.
+
+```sh
+python - <<'PY'
+from importlib.resources import files
+from pathlib import Path
+import json
+src = files('smilepcb.stm32') / 'inputs' / 'st40-grid48'
+Path('layout.kle.json').write_bytes((src / 'layout.kle.json').read_bytes())
+cfg = json.loads((src / 'keyboard.json').read_text())
+cfg['rgb'] = True
+Path('keyboard.json').write_text(json.dumps(cfg, indent=2) + '\n')
+PY
+smilepcb build --auto-route --kle layout.kle.json --config keyboard.json \
+  --tools tools.json --controller-source sources/le-chiffre --output build/grid48
+```
+
+### Automatic routing
 
 The CLI can try an integrated STM32 circuit on regular RGB layouts.
 It routes the rows, LEDs and their supply rails together, groups the

@@ -13,32 +13,39 @@ MX hot-swap switches and optional SK6812MINI-E per-key RGB.
 
 [![Explore the routing replay with both copper layers visible](docs/images/routing-replay.png)](https://joxerx.github.io/smilepcb/?play=1)
 
-**New in 2.0.0** · Add [`--auto-route`](docs/auto-route.md) to let SmilePCB
+**New in 2.1.0** · On dense RGB grids the controller and connector can fit
+between sockets inside the KLE outline. This path requires a C++17 compiler.
+The [assembly guide](docs/compact-electrical.md) covers the revised STM32
+supplies and RGB timing capacitor. Review older designs before ordering.
+
+Add [`--auto-route`](docs/auto-route.md) to let SmilePCB
 pick a router for your layout. On compatible RGB boards, it lays out repeated
 rows and LED connections together and brings columns to the STM32 in parallel
 groups. Rotated layouts and boards without RGB use the general router.
 
-**Try it in the replay** · [Inspect the STM32 on Compact68](https://joxerx.github.io/smilepcb/?board=compact68&stage=2&layer=B&view=mcu).
+**Try the 2.0.0 replay** · [Inspect the STM32 on Compact68](https://joxerx.github.io/smilepcb/?board=compact68&stage=2&layer=B&view=mcu).
 Switch between **Rows + RGB** and **Fanout** to see where the column groups enter.
 Both layers use front coordinates. The demo shows the KLE, three intermediate
 states captured by replaying the routing plan, and the final checked board.
 Every final track and via matched in the replay.
 
-### Two builds from KLE
+### Three RGB builds from KLE
 
-| Layout | 1.4.1 | 2.0.0 | Vias, old → new | Peak RSS, 2.0.0 | Copper |
+| Layout | 2.0.0 | 2.1.0 | Vias in 2.1.0 | Longest straight triple | Copper |
 | --- | ---: | ---: | ---: | ---: | --- |
-| ANSI61 RGB | 5:14 | **1:22** | 394 → 194 | 1081 MiB | [Layers](docs/qualification/2.0.0-ansi61.png) · [STM32](docs/qualification/2.0.0-ansi61-stm32.png) |
-| Compact68 RGB | 5:10 | **1:33** | 431 → 211 | 1291 MiB | [Layers](docs/qualification/2.0.0-compact68.png) · [STM32](docs/qualification/2.0.0-compact68-stm32.png) |
+| ANSI61 | 1:22 | 1:23 | 194 | 63.54 mm | [Layers](docs/qualification/2.1.0-ansi61.png) |
+| Compact68 | 1:33 | 1:43 | 211 | 63.63 mm | [Layers](docs/qualification/2.1.0-compact68.png) |
+| ST40 grid 4x12 | No placement | 1:10 | 152 | 64.20 mm | [Layers](docs/qualification/2.1.0-st40.png) |
 
-[Compare the STM32 bundles](docs/qualification/2.0.0-bundles.png) · [2.0.0 build data](docs/qualification/2.0.0.json) · [1.4.1 build data](docs/qualification/1.4.1.json)
+[STM32 close-ups](docs/qualification/2.1.0-bundles.png) · [2.1.0 build data](docs/qualification/2.1.0.json) · [2.0.0 build data](docs/qualification/2.0.0.json)
 
-Each time covers one full run through QMK. The KLE and config files match.
-The circuit, GPIO assignment, routing options and machine load can differ.
-The 2.0.0 runs used the default 20 mm USB limit. The earlier runs disabled
-that limit. Sampled process RSS can miss short peaks.
+Each time covers one full run through QMK. Jobs overlapped and system load varied.
+The same input files produced identical matrix track and via geometry on ANSI61
+and Compact68 across versions. The last column of measurements shows the longest
+straight segment shared by three parallel matrix nets. The ST40 grid used a
+copy of the example with RGB enabled on both versions.
 
-Both two-layer builds passed independent KiCad checks on saved copies
+All three 2.1.0 boards passed independent KiCad checks on saved copies
 with zero ERC or DRC findings, opens or schematic mismatches under the
 [documented rules](docs/workflows/stm32.md#rule-scope). Hardware is untested.
 
@@ -79,7 +86,7 @@ smilepcb infer-config --kle ./layout.kle.json --rgb --output ./keyboard.json
 Check any keys reported as `KC_NO`. They are disabled until you assign a code.
 Pass the edited file with `--config`, or replace `--config ./keyboard.json`
 with `--rgb` in the command below to use the inferred keymap directly.
-Use the automatic profile from the 2.0.0 examples.
+Use the automatic profile from the examples.
 
 ```sh
 smilepcb build --auto-route --kle ./layout.kle.json --config ./keyboard.json \
@@ -87,18 +94,16 @@ smilepcb build --auto-route --kle ./layout.kle.json --config ./keyboard.json \
   --output ./build/keyboard
 ```
 
-**Check the BOM before ordering.** The new engine uses its own STM32 circuit,
-0402 passives and SOD-323 diodes. Keep the board, BOM and firmware from one
+**Check the BOM before ordering.** The built-in circuit uses SOD-323 diodes.
+Passive footprints vary with placement. Keep the board, BOM and firmware from one
 successful run together. To keep the general router, leave out `--auto-route`.
 The [previous ordered profile](docs/workflows/stm32.md#general-router)
 is still available.
 
 The package includes ANSI61, Compact68 and ST40-derived inputs. Follow
 [the input example](docs/workflows/stm32.md#inputs-and-run) to copy the files.
-The ST40-derived 4x12 example is an input fixture. With RGB off, both
-1.2.0 and 1.3.0 exhausted four placement attempts without finding room for
-the controller in the tested configuration. Dense 40% hot-swap RGB builds
-remain outside this qualification.
+The ST40-derived example ships with RGB off. The RGB test uses the same
+48 keys with lighting enabled in a copy. Check case and cable fit separately.
 
 ## Outputs and acceptance
 

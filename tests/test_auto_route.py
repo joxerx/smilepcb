@@ -74,18 +74,19 @@ def test_fast_success_does_not_run_general(auto, monkeypatch):
     assert json.loads((out/'result.json').read_text()) == result
 
 
-@pytest.mark.parametrize('case', ['rotated','no-rgb','legacy','no-bay'])
+@pytest.mark.parametrize('case', ['rotated','no-rgb','legacy','no-inset-seat'])
 def test_incompatible_inputs_go_directly_to_general(auto, case, monkeypatch):
     layout, calls, run, out = auto
     if case == 'rotated':
         layout['keys'][0]['angle_deg'] = -7
     if case == 'no-rgb':
         layout['rgb'] = False
-    if case == 'no-bay':
+    if case == 'no-inset-seat':
         grid = FIXTURE.parent/'st40-grid48'
         layout.update(layout_inputs(grid/'layout.kle.json',grid/'keyboard.json',
                                             matrix_style='ordered')[0])
         layout['rgb'] = True
+        layout['keys'][0]['center_mm'][0] += .25
     monkeypatch.setattr(spine_build, 'worker', lambda *a, **kw: pytest.fail('unexpected routing'))
     result = run(**({'routing_quality':'legacy'} if case=='legacy' else {}))
     assert calls == [layout] and not (out/'rejected-spine').exists()
@@ -138,3 +139,26 @@ def test_rotated_costs_respect_explicit_profile(auto, requested, expected):
     model['keys'][0]['angle_deg'] = 13
     selected = run(**requested)['route_selection']
     assert calls == [model] and selected['routing_quality'] == expected
+
+
+def test_auto_no_bay_uses_inset_before_general(auto, monkeypatch):
+    model, calls, run, out = auto
+    grid = FIXTURE.parent/'st40-grid48'
+    model.update(layout_inputs(grid/'layout.kle.json', grid/'keyboard.json', matrix_style='ordered')[0])
+    model['rgb'] = True
+    seen = []
+    def unavailable(program):
+        seen.append(program)
+        return None
+    monkeypatch.setattr(spine_build.shutil, 'which', unavailable)
+    choice = run()['route_selection']
+    assert seen == ['c++'] and calls == [model]
+    assert 'C++17' in choice['reason'] and not (out/'finished').exists()
+
+
+def test_explicit_frame_never_falls_back_to_other_outline(auto, tmp_path):
+    model, calls, run, _ = auto
+    model['keys'][0]['angle_deg'] = 7
+    with pytest.raises(ValueError, match='mechanical frame'):
+        run(inset_frame=tmp_path/'frame.json')
+    assert not calls
