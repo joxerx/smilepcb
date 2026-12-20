@@ -35,6 +35,29 @@ def test_preplane_stall_uses_latest_owned_copper_and_preserves_hard_ids(tmp_path
     assert events==['complete','joint_repair','verify']
 
 
+@pytest.mark.parametrize("budget,retry", [(300,True),(120,False)])
+def test_plane_conflict_protects_component_for_one_transaction_only(tmp_path,budget,retry):
+    project=tmp_path/'project'
+    project.mkdir()
+    setup_board(project)
+    (project/'.smilepcb-field.json').write_text('{}')
+    events=[]
+    def call(operation,tag=None,**kwargs):
+        events.append(operation)
+        if kwargs.get('retry_preplane'):
+            assert operation=='complete' and len(events)==2
+            assert set(kwargs['protected_ids'])=={U,G}
+            assert kwargs['generated_ids']==[G]
+        else:
+            assert kwargs['protected_ids']==[U]
+        return dict(accepted=False, old_pad_partitions_preserved=False,
+                    retry_protected_ids=[G], **proof(1))
+    out=route.recover_preplane_signals(project,tmp_path/'attempts',proof(1),call,
+        plane_nets=['GND'],deadline=time.perf_counter()+budget,protected_ids=[U])
+    assert events==['complete']*(1+int(retry))+['joint_repair']
+    assert out==proof(1)
+
+
 def test_no_joint_attempt_for_filled_or_plane_only_input(tmp_path):
     board=setup_board(tmp_path);write_board(board,[U,G],zones=True)
     result=route.recover_preplane_signals(tmp_path,tmp_path/'attempts',proof(1),lambda *a,**k:pytest.fail('filled board entered preplane recovery'),plane_nets=['GND'],deadline=time.perf_counter()+200)

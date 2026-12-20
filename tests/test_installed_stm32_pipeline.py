@@ -80,6 +80,20 @@ def fake_pipeline(tmp_path,monkeypatch,*,complete=True):
     return kle,config,source,calls
 
 
+@pytest.mark.parametrize('unified',[False,True])
+@pytest.mark.parametrize('requested',[False,True])
+def test_worker_request_only_adds_opt_in_key(tmp_path, monkeypatch, requested, unified):
+    kle, config, source, calls = fake_pipeline(tmp_path, monkeypatch)
+    generate.generate_keyboard(kle, config, tmp_path/'tools.json', tmp_path/'output',
+                               controller_source=source, coherent_via_banks=requested,
+                               unified_controller_plan=unified, component_corridors=unified)
+    value = next(call[1] for call in calls if call[0] == 'placement')
+    assert value.get('coherent_via_banks',False) is requested
+    assert ('coherent_via_banks' in value) is requested
+    assert ('unified_controller_plan' in value) is unified
+    assert ('component_corridors' in value) is unified
+
+
 def test_installed_pipeline_reaches_collectors_before_compose_and_keeps_explicit_workspace(tmp_path,monkeypatch):
     kle,config,source,calls=fake_pipeline(tmp_path,monkeypatch)
     out=tmp_path/'user output'

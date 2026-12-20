@@ -23,7 +23,7 @@ def write_json(path, value):
 
 
 def case_spec(name):
-    if name not in ('base', 'changed', 'protected', 'group', 'group-rollback'):
+    if name not in ('base', 'changed', 'protected', 'group', 'group-split', 'group-seam', 'group-rollback'):
         raise ValueError('Unknown independent case')
     changed = name == 'changed'
     return {
@@ -138,19 +138,27 @@ def construct(folder, spec, api):
             roles[uid] = role
 
     target, field, guard = (spec['nets'][k] for k in ('target', 'field', 'guard'))
-    pad('signal_a', target, (2.2, 10), (2.8, .4), p.F_Cu)
-    pad('signal_b', target, (9.8, 10), (2.8, .4), p.F_Cu)
+    # Separated cuts touch one piece each. The closer pair can touch both.
+    separated = spec['case'] == 'group-split'
+    first_y, second_y = (9.6, 10.4) if separated else (10, 10.6)
+    pad('signal_a', target, (2.2, first_y), (2.8, .4), p.F_Cu)
+    pad('signal_b', target, (9.8, first_y), (2.8, .4), p.F_Cu)
     if 'second_target' in spec['nets']:
         second = spec['nets']['second_target']
-        pad('second_a', second, (2.2, 10.6), (2.8, .2), p.F_Cu)
-        pad('second_b', second, (9.8, 10.6), (2.8, .2), p.F_Cu)
+        pad('second_a', second, (2.2, second_y), (2.8, .2), p.F_Cu)
+        pad('second_b', second, (9.8, second_y), (2.8, .2), p.F_Cu)
     pad('field_top', field, (6, 2), (.4, .4), p.F_Cu)
     pad('field_bottom', field, (6, 18), (.4, .4), p.F_Cu)
     pad('field_branch', field, (4.4, 9), (.4, .4), p.F_Cu)
     shield_x = 3.4 if spec['shield_side'] == 'left' else 8.6
     pad('shield', guard, (shield_x, 10), (5.2, 8.8), p.B_Cu)
     track('top_trunk', field, (6, .8), (6, 8), p.F_Cu, 'column_trunk')
-    track('gate', field, (6, 8), (6, 12), p.F_Cu, 'column_access')
+    if spec['case'] in ('group-split', 'group-seam'):
+        seam = (first_y + second_y) / 2
+        track('gate', field, (6, 8), (6, seam), p.F_Cu, 'column_access')
+        track('gate_end', field, (6, seam), (6, 12), p.F_Cu, 'column_access')
+    else:
+        track('gate', field, (6, 8), (6, 12), p.F_Cu, 'column_access')
     track('bottom_trunk', field, (6, 12), (6, 19.2), p.F_Cu, 'column_trunk')
     track('pad_branch', field, (6, 9), (4.4, 9), p.F_Cu, 'column_access')
     track('padless_spur', field, (6, 11), (7.6, 11), p.F_Cu, 'column_access')
@@ -288,7 +296,7 @@ def audit_case(project, metadata, result, before_groups, before_pads, api):
     added = set(after['tracks']) - set(before['tracks'])
     groups, pads, index = graph_sets(board, spec['nets'].values(), time.monotonic() + 8, p, copper_graph)
     target_pairs = [('signal_a', 'signal_b')]
-    if spec['case'] == 'group':
+    if spec['case'] in ('group', 'group-split', 'group-seam'):
         target_pairs.append(('second_a', 'second_b'))
     if spec['case'] == 'group-rollback' and result['pad_groups_missing'].get(spec['nets']['target']):
         target_pairs = [('second_a', 'second_b')]
@@ -575,7 +583,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--source', required=True, type=Path)
     parser.add_argument('--output', required=True, type=Path)
-    parser.add_argument('--case', choices=['base', 'changed', 'protected', 'group', 'group-rollback', 'all'], default='all')
+    parser.add_argument('--case', choices=['base', 'changed', 'protected', 'group', 'group-split', 'group-seam', 'group-rollback', 'all'], default='all')
     parser.add_argument('--budget-s', type=float, default=82)
     args = parser.parse_args()
     if not 0 < args.budget_s <= 82:
@@ -694,11 +702,17 @@ def main():
                 row['fixture_native_preflight'] = True
                 groups, pads, index = graph_sets(board, metadata['spec']['nets'].values(), time.monotonic() + 8, p, copper_graph)
                 field_members = [metadata['track_ids'][k] for k in ('top_trunk', 'gate', 'bottom_trunk', 'pad_branch', 'padless_spur')]
+                gate_ids = {metadata['track_ids']['gate']}
+                if name in ('group-split', 'group-seam'):
+                    gate_ids.add(metadata['track_ids']['gate_end'])
+                    field_members.append(metadata['track_ids']['gate_end'])
                 assert len({index[u] for u in field_members}) == 1
                 # On a separate in-memory board, prove the actual retained
                 # spur is padless and the third-pad branch detaches on removal.
                 detached = p.LoadBoard(str(board_path))
-                detached.Remove(next(t for t in detached.GetTracks() if t.m_Uuid.AsString() == metadata['track_ids']['gate']))
+                for item in list(detached.GetTracks()):
+                    if item.m_Uuid.AsString() in gate_ids:
+                        detached.Remove(item)
                 split_groups, split_pads, split_index = graph_sets(detached, metadata['spec']['nets'].values(), time.monotonic() + 8, p, copper_graph)
                 spur_group = next(q for q in split_groups if metadata['track_ids']['padless_spur'] in q)
                 all_pad_ids = frozenset().union(*split_pads)
@@ -724,11 +738,13 @@ def main():
                         row['audit'] = audit_case(project, metadata, result, groups, pads,
                             (p, snapshot, copper_graph, verify_native, load, FrozenProofRouter, saved_via_clear_cached))
                         row['passed'] = row['audit']['passed']
-                        if name == 'group':
+                        if name in ('group', 'group-split', 'group-seam'):
                             accepted = next(attempt for attempt in result['attempts'] if attempt['accepted'])
                             row['shared_blocker_group'] = (
                                 set(accepted.get('target_nets', ())) == {metadata['spec']['nets'][k] for k in ('target', 'second_target')}
-                                and accepted.get('shared_blockers') == [metadata['track_ids']['gate']])
+                                and set(accepted.get('shared_blockers', ())) <= gate_ids
+                                and bool(accepted.get('shared_blockers'))
+                                and gate_ids <= set(result['removed_ids']))
                             row['passed'] &= row['shared_blocker_group']
                         elif name == 'group-rollback':
                             accepted = next(attempt for attempt in result['attempts'] if attempt['accepted'])

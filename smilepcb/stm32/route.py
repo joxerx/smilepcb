@@ -37,19 +37,25 @@ def recover_preplane_signals(project, output, independent, call, *, plane_nets, 
     from smilepcb.keyboard_build import routing_transaction
     output.mkdir(parents=True,exist_ok=True)
     index=0
-    def attempt(operation,**options):
-        nonlocal index,current
+    retry_ids=()
+    def attempt(operation,*,extra=(),**options):
+        nonlocal index,current,retry_ids
+        retry_ids=()
         if deadline-time.perf_counter()<(95 if operation=='joint_repair' else 90):return False
         tag='preplane-'+str(index)+'-'+operation;index+=1
         def repair(candidate):
-            budget=82;worker_options={}
+            nonlocal retry_ids
+            budget=60 if extra else 82
+            worker_options={}
             if operation=='joint_repair':
                 remaining=deadline-time.perf_counter()
                 if remaining<95:return current
                 budget=min(150,remaining-13)
                 worker_options['worker_timeout_s']=budget+8
             result=call(operation,tag=tag,board_override=candidate/board.name,
-                protected_ids=list(protected_ids),budget_s=budget,**worker_options,**options)
+                protected_ids=sorted(set(protected_ids)|set(extra)),budget_s=budget,**worker_options,**options)
+            if result.get('accepted') is False and result.get('old_pad_partitions_preserved') is False:
+                retry_ids=tuple(result.get('retry_protected_ids',()))
             return {**current,'pad_group_gaps':result['pad_group_gaps'],
                 'pad_groups_missing':result['pad_groups_missing']} if result.get('accepted') is True else current
         transaction=routing_transaction(project,output/tag,repair,current,deadline=deadline)
@@ -57,7 +63,13 @@ def recover_preplane_signals(project, output, independent, call, *, plane_nets, 
         if transaction['accepted']:current=call('verify',tag=tag+'-saved')
         return transaction['accepted']
     while pending():
-        if not attempt('complete',strategy='signal_negotiate'):break
+        if attempt('complete',strategy='signal_negotiate'):continue
+        # A rejected transaction leaves this exact board intact. One retry
+        # protects only the displaced plane components, then drops the hint.
+        # Leave at least 95 s for joint repair after the 60 s retry and overhead.
+        if not retry_ids or deadline-time.perf_counter()<165:break
+        if not attempt('complete',strategy='signal_negotiate',extra=retry_ids,
+                       retry_preplane=True,generated_ids=generated_ids(board)):break
     if pending() and (project/'.smilepcb-field.json').exists():
         attempt('joint_repair',generated_ids=generated_ids(board))
     return current

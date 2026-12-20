@@ -191,6 +191,9 @@ def _prepare_matrix(board,cfg,*,row_layer,column_layer,deadline,ports=None,colle
                         and try_batch(state['missing'], 125)):
                     state = matrix_pad_state(board, nets, deadline)
                     break
+                if fine_first and feeder_budget.defer_repair(state['missing'], report.get('simultaneous_feeders')):
+                    report['repair_scope'] = 'deferred_multi_feeder_repair'
+                    break
                 repair_protected=protected
                 if participant_ownership is not None:
                     repair_protected|=set(snapshot(board)['tracks'])-feeder_ids-participant_ids

@@ -39,6 +39,21 @@ def preferred_paths(a,b):
     return out
 
 
+def column_rank(path):
+    """Order monotone V/45 candidates for the same two terminals.
+
+    Length = vertical span + (sqrt(2) - 1) * total horizontal travel.
+    Compare the variable part in integer nm, so subdividing a diagonal
+    cannot win a floating-point tie. Prefer fewer corners, a long vertical
+    departure from the upper key, then balanced stems around obstructions.
+    """
+    top = path if path[0][1] <= path[-1][1] else path[::-1]
+    travel = sum(abs(a[0]-b[0]) for a,b in zip(top,top[1:]))
+    entry = top[1][1]-top[0][1] if top[1][0]==top[0][0] else 0
+    exit_run = top[-1][1]-top[-2][1] if top[-1][0]==top[-2][0] else 0
+    return travel, len(top), not entry, -min(entry,exit_run), -entry
+
+
 def column_paths(a,b):
     """Finite V/D paths with two diagonal legs around an intervening obstacle."""
     a,b=tuple(a),tuple(b);dx=b[0]-a[0];dy=b[1]-a[1]

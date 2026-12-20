@@ -11,13 +11,39 @@ from .native_graph import copper_graph,route_components,stitch_zones
 from .safety import require_via_land_clearance
 
 
-def pad_partitions(board,deadline):
+def pad_partitions(board,deadline,*,attached=None):
     nets={d.GetNetname() for f in board.GetFootprints() for d in f.Pads() if d.GetNumber() and d.GetNetname()}
     graph=copper_graph(board,nets,deadline);groups=defaultdict(set)
     for i,node in enumerate(graph['nodes']):
         d=node['item']
         if isinstance(d,p.PAD) and d.GetNumber():groups[node['net'],graph['find'](i)].add(d.m_Uuid.AsString())
+    if attached is not None:
+        for root,indices in graph['groups'].items():
+            members=[graph['nodes'][i] for i in indices]
+            if (members[0]['net'],root) in groups:
+                ids=frozenset(n['item'].m_Uuid.AsString() for n in members if isinstance(n['item'],p.PCB_TRACK))
+                attached.update(dict.fromkeys(ids,ids))
     return list(groups.values())
+
+
+def _retire_cut_islands(board,plan,attached,editable,plane_nets,stop):
+    """Only retire detached track pieces demonstrably created by this cut."""
+    from smilepcb.copper_obstacles import copper_graphics
+    fragments=plan['fragment_sources']
+    if not fragments or any(copper_graphics(board)):return set()
+    nets={t.GetNetname() for t in board.GetTracks() if t.m_Uuid.AsString() in fragments}
+    graph=copper_graph(board,nets-set(plane_nets),stop,include_zones=False)
+    discarded=set()
+    for indices in graph['groups'].values():
+        items=[graph['nodes'][i]['item'] for i in indices]
+        if any(t.GetClass()!='PCB_TRACK' or t.IsLocked() for t in items):continue
+        ids={t.m_Uuid.AsString() for t in items}
+        if not ids.intersection(fragments):continue
+        original={fragments.get(uid,uid) for uid in ids}
+        if not original<=editable or not original<=attached.get(min(original),frozenset()):continue
+        for t in items:board.Remove(t)
+        discarded.update(ids)
+    return discarded
 
 
 def require_provisional_frame(before,after,protected):
@@ -102,7 +128,8 @@ def repair_candidate(board,strategy,*,protected,plane_nets,request,deadline,expl
     from .recovery_steps import short_spokes,shift_blocking_vias
     start=time.monotonic();stop=min(deadline,start+82)
     attempt_counts=dict(request.get('attempt_counts',{}))
-    before=snapshot(board);old=pad_gaps(board);old_groups=pad_partitions(board,stop)
+    attached={} if strategy=='signal_negotiate' and not any(not z.GetIsRuleArea() for z in board.Zones()) else None
+    before=snapshot(board);old=pad_gaps(board);old_groups=pad_partitions(board,stop,attached=attached)
     if not set(protected)<=before['tracks'].keys():raise ValueError('Missing protected source copper')
     negotiation=strategy in ('plane_negotiate','signal_negotiate')
     if strategy not in ('route','spokes','detour','via_shift','plane_negotiate','signal_negotiate'):raise ValueError('Unknown completion strategy')
@@ -176,6 +203,12 @@ def repair_candidate(board,strategy,*,protected,plane_nets,request,deadline,expl
     router.attempt_counts=attempt_counts
     joined=route_components(board,router,target) if target else 0
     added+=router.added
+    if attached is not None and request.get('retry_preplane'):
+        editable=set(request.get('generated_ids',()))-set(protected)
+        retired=_retire_cut_islands(board,plan,attached,editable,plane_nets,stop)
+        removed.update(retired & before['tracks'].keys())
+        added=[uid for uid in added if uid not in retired]
+        details['retired_cut_islands']=sorted(retired)
     # Only new copper is styled. Retained original conductors stay exact.
     if added:details['style']=apply_style(board,editable_ids=added)
     for z in zones:board.Add(z)
@@ -195,6 +228,10 @@ def repair_candidate(board,strategy,*,protected,plane_nets,request,deadline,expl
             raise ValueError('Completion changed immutable copper or components')
         preserved=partitions_preserved(old_groups,pad_partitions(board,stop))
         result['old_pad_partitions_preserved']=preserved
+        if not preserved and attached is not None:
+            hurt={net for net in plane_nets if after.get(net,0)>old.get(net,0)}
+            result['retry_protected_ids']=sorted({peer for uid in removed
+                if before['tracks'][uid]['net'] in hurt for peer in attached.get(uid,())})
         result['via_land_checks']=require_via_land_clearance(board,deadline=stop)
         if preserved:result.update(accepted=True,pad_group_gaps=sum(after.values()),pad_groups_missing=after)
     if time.monotonic()>=stop:raise TimeoutError('Completion acceptance deadline exhausted')

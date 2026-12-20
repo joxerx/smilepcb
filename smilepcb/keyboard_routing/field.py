@@ -367,15 +367,14 @@ def _seed_groups(board, *, rows, columns, row_key_y, row_layer, column_layer, de
                                               horizontal_nm=0,layer_bridges=0))
                         continue
                 choices=[]
-                from .field_geometry import column_paths as backbone_paths,horizontal_length
+                from .field_geometry import column_paths as backbone_paths,column_rank,horizontal_length
                 paths=backbone_paths(a,b)
                 # Avoid a full per-layer bridge search when a clean front-face
                 # stagger transition exists between the physical switch bodies.
-                ranked=sorted(((sum(math.dist(x,z) for x,z in zip(path,path[1:])),path)
-                               for path in paths),key=lambda candidate:candidate[0])
-                for length,path in ranked:
+                for path in sorted(paths,key=column_rank):
                     if all(router.clear(p.SHAPE_SEGMENT(vec(x),vec(z),width),column_layer,net)
                            for x,z in zip(path,path[1:])):
+                        length=sum(math.dist(x,z) for x,z in zip(path,path[1:]))
                         choices.append({'paths':[(path,column_layer)],'vias':[],'cost':length})
                         break
                 if not choices and net in tilted_columns:

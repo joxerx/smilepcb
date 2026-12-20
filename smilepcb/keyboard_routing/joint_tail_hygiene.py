@@ -206,9 +206,9 @@ class _NativeContext:
                 FrozenProofRouter._rule_state(SimpleNamespace(board=self.board)))
 
     def bare_ends(self,uid):
-        _check(self.deadline);p=self.p;items=self.items();item=items[uid];face=item.GetLayer();net=item.GetNetname()
-        key=frozenset(items)
-        if self.endpoint_index is None or self.endpoint_index[0]!=key:
+        _check(self.deadline);p=self.p
+        if self.endpoint_index is None:
+            items=self.items()
             buckets={};cell=5000000
             conductors=[*items.values(),*(d for f in self.board.GetFootprints() for d in f.Pads())]
             for other in conductors:
@@ -222,8 +222,9 @@ class _NativeContext:
                     for x in range(box.GetLeft()//cell,box.GetRight()//cell+1):
                         for y in range(box.GetTop()//cell,box.GetBottom()//cell+1):
                             buckets.setdefault((other.GetNetname(),layer,x,y),[]).append((oid,shape))
-            self.endpoint_index=key,buckets
-        buckets=self.endpoint_index[1];ends=set()
+            self.endpoint_index=items,buckets
+        items,buckets=self.endpoint_index
+        item=items[uid];face=item.GetLayer();net=item.GetNetname();ends=set()
         for name,point in (('start',item.GetStart()),('end',item.GetEnd())):
             probe=p.SHAPE_CIRCLE(point,0)
             if not any(oid!=uid and p.SHAPE.Collide(probe,shape,0) for oid,shape in buckets.get((net,face,point.x//5000000,point.y//5000000),())):ends.add(name)
@@ -245,6 +246,9 @@ class _NativeContext:
                 _check(self.deadline);item=current[uid]
                 if not proof.clear(self.p.SHAPE_SEGMENT(item.GetStart(),item.GetEnd(),item.GetWidth()),item.GetLayer(),item.GetNetname()):raise ValueError('Native endpoint replacement clearance failed')
             proof.assert_unchanged()
+        # A verified edit starts a new scan. On rejection the caller puts
+        # the same object back, so the index and its owners remain valid.
+        self.endpoint_index=None
 
 
 def normalize_generated_tails(board,*,generated_ids,protected_ids,deadline):

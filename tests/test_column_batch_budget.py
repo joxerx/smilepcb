@@ -145,8 +145,8 @@ def exercise(monkeypatch, *, counts=(3, 2), deadline=100., failures=None,
     module('smilepcb.keyboard_routing.interface_launches',
            current_launch_inventory=lambda: state.inventory)
     module('smilepcb.keyboard_routing.field_policy', FieldPathPolicy=lambda role: role)
-    module('smilepcb.keyboard_routing.field_geometry', row_domain=lambda *a: (0, 1),
-           column_paths=lambda a, b: [[a, b]], horizontal_length=lambda path: 0)
+    from smilepcb.keyboard_routing import field_geometry
+    monkeypatch.setattr(field_geometry, 'column_paths', lambda a, b: [[a, b]])
     module('smilepcb.keyboard_routing.matrix', KeyboardRouter=KeyboardRouter)
     module('smilepcb.keyboard_routing.native_graph',
            Endpoint=lambda position, layer, net: SimpleNamespace(position=position, layer=layer, net=net))

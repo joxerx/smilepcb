@@ -1,0 +1,89 @@
+{
+  "version": "2.0.0",
+  "stage": "stable",
+  "smilepcb_git_tree": "aede2b5c67f10b73ada0c12acecf5ccc8a06cd2c",
+  "entrypoint": "smilepcb build",
+  "options": [
+    "--auto-route"
+  ],
+  "usb_max_length_mm": 20,
+  "scope": "Fresh builds from the installed package with the bundled KLE and RGB configs, pinned controller source and local tools. Hardware untested.",
+  "timing_scope": "One sequential run per layout through QMK. Independent checks and replay captures excluded. These observations are not a controlled benchmark.",
+  "memory_scope": "Sampled peak aggregate process RSS. Short peaks may be missed.",
+  "rules": {
+    "severity_all": true,
+    "schematic_parity": true,
+    "ignored_categories": [
+      "footprint_filters_mismatch",
+      "footprint_type_mismatch",
+      "missing_courtyard",
+      "track_not_centered_on_via",
+      "tuning_profile_track_geometries"
+    ]
+  },
+  "replay": "Three intermediate boards captured by rerunning the installed engine with the same plan. All final segments and vias matched the late replay. Frame four uses the original checked board.",
+  "trials": [
+    {
+      "fixture": "ansi61-rgb",
+      "inputs_sha256": {
+        "layout.kle.json": "1a94f6cef4e0539ffab3bcf7159daedde7c79d502bf1b561e7b93d7d3bedb214",
+        "keyboard.json": "30f37cef94e7a3279f43c0b5d07936d9b5bec2cfab819c19be8e82db08818464"
+      },
+      "board_sha256": "92730fa9c5d4b79e4b09f789a27b3614d18690a8cf43addf80d231a36ea09447",
+      "engine": "spine-first",
+      "layers": 2,
+      "leds": 61,
+      "switches": 61,
+      "vias": 194,
+      "usb_mm": {
+        "USB_DP": 2.7910533905932735,
+        "USB_DM": 2.7910533905932735
+      },
+      "elapsed_s": 82.35,
+      "route_s": 12.12,
+      "checks_s": 49.81,
+      "sampled_peak_rss_mib": 1081,
+      "kicad": "10.0.7",
+      "independent_saved_copy": {
+        "erc": 0,
+        "drc": 0,
+        "unconnected": 0,
+        "schematic_parity": 0
+      },
+      "clean_qmk_build": true,
+      "qmk_bin_sha256": "fc127c245d53404c8ac86202f8b701acfa5ce4528512512e951b184eae417168",
+      "qmk_runtime_manifest_sha256": "2a7f77c2f99d8a6e249d3da2fba5dd8fadb0ea016287cbde8eb64fdb902e4b05"
+    },
+    {
+      "fixture": "compact68-rgb",
+      "inputs_sha256": {
+        "layout.kle.json": "ea69a2da65a975cc95151a43d34cce86a2ebbbd968d231720c4d3c51611f9623",
+        "keyboard.json": "0c6a77719c2a5fa5f7337d4c08e8ebcec9e150470007cb9d2993c12fe8ef92ae"
+      },
+      "board_sha256": "9e573fa4d550db4d15022557b7a9edc22943c7c4631aaf1e784fe1aff5393a05",
+      "engine": "spine-first",
+      "layers": 2,
+      "leds": 68,
+      "switches": 68,
+      "vias": 211,
+      "usb_mm": {
+        "USB_DP": 2.7910533905932735,
+        "USB_DM": 2.7910533905932735
+      },
+      "elapsed_s": 93.06,
+      "route_s": 13.64,
+      "checks_s": 59.38,
+      "sampled_peak_rss_mib": 1291,
+      "kicad": "10.0.7",
+      "independent_saved_copy": {
+        "erc": 0,
+        "drc": 0,
+        "unconnected": 0,
+        "schematic_parity": 0
+      },
+      "clean_qmk_build": true,
+      "qmk_bin_sha256": "6c6e3bdbfd18254bc7f3444d3031c51c502b4a75f6da7c7ba269fbc26db8a288",
+      "qmk_runtime_manifest_sha256": "2a7f77c2f99d8a6e249d3da2fba5dd8fadb0ea016287cbde8eb64fdb902e4b05"
+    }
+  ]
+}

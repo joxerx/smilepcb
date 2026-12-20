@@ -84,7 +84,7 @@ def native(request):
             before = snapshot(entry)
             protected = set(request['protected']) | set(live['source_tracks'])
             owned = set(request['owned'])
-            report, removed, roles = refine(entry, field, owned=owned,
+            report, removed, roles = refine(entry, field, cfg=cfg, owned=owned,
                                              protected=protected, deadline=deadline)
             if not removed:
                 return dict(accepted=False, reason='No safe shortcuts', **report)

@@ -37,7 +37,7 @@ def minimum_assignment(costs):
     return result
 
 
-def assign_matrix_gpio(cfg,pin_xy,targets,*,excluded_gpios=(),banks=None,preferred_banks=(),uncertain_gpios=(),unwitnessed_gpios=(),matrix_center_x=None):
+def assign_matrix_gpio(cfg,pin_xy,targets,*,excluded_gpios=(),banks=None,preferred_banks=(),uncertain_gpios=(),unwitnessed_gpios=(),matrix_center_x=None, matrix_center_y=None, field_points=None):
     """Return a new shared CAD/QMK model, keeping fixed-function pins reserved."""
     updated=deepcopy(cfg);mcu=next(part for part in updated['parts'] if part['ref']=='U_MCU')
     groups=('rows','cols');pads=cfg['mcu_gpio_pads']
@@ -63,6 +63,7 @@ def assign_matrix_gpio(cfg,pin_xy,targets,*,excluded_gpios=(),banks=None,preferr
     if len(available)<len(names):raise ValueError('Insufficient available safe GPIO locations')
     def cost(net,gpio):return sum((a-b)**2 for a,b in zip(targets[net],pin_xy[gpio]))
     method='minimum squared distance to native matrix-pad centroids; routability unproven'
+    trunk_plans = []
     column_demand = None
     if banks is None:
         assignment=minimum_assignment([[cost(net,gpio) for gpio in available] for net in names])
@@ -110,6 +111,18 @@ def assign_matrix_gpio(cfg,pin_xy,targets,*,excluded_gpios=(),banks=None,preferr
             chunks=[(side,pins) for side,pins in chunks if pins]
             chunks.sort(key=lambda q:(sum(pin_xy[g][axis] for g in q[1])/len(q[1]),q[0]))
             signals=sorted(logical[group],key=lambda n:(targets[n][axis],n))
+            if (group=='rows' and planned and matrix_center_y is not None
+                    and cfg['layout'].get('rgb') and not cfg['field_runways'].get('overflow')):
+                from .keyboard_routing.trunk_plan import order_rows, plan_lanes
+                center = (matrix_center_x, matrix_center_y)
+                by_pin = order_rows(chunks, signals, pin_xy, targets, center)
+                trunk_plans = plan_lanes(cfg['field_runways'], chunks, allocation['cols'],
+                                         by_pin, pin_xy, targets, center,
+                                         field_points=field_points, column_nets=logical['cols'])
+                if trunk_plans:
+                    updated['trunk_plans'] = trunk_plans
+                    selected.update((n,g) for g,n in by_pin.items())
+                    continue
             selected.update(zip(signals,[g for _,pins in chunks for g in pins]))
         method='certified-first exclusive banks; contiguous target-ordered chunks; joint routability unproven'
         if planned:
@@ -127,6 +140,7 @@ def assign_matrix_gpio(cfg,pin_xy,targets,*,excluded_gpios=(),banks=None,preferr
         updated['layout']['gpio'][group]=value;updated['qmk']['matrix_pins'][group]=value[:]
     return updated,{'method':method,
         **({'column_bank_demand': column_demand} if column_demand is not None else {}),
+        **({'trunk_plans':trunk_plans} if trunk_plans else {}),
         'assignment':selected,'previous':previous,'safe_available_pins':len(available),'excluded_gpios':sorted(excluded),'uncertain_selected':sorted(set(selected.values())&uncertain),'unwitnessed_selected':sorted(set(selected.values())&unwitnessed),
         'squared_distance_before':sum(cost(net,gpio) for net,gpio in previous.items()),
         'squared_distance_after':sum(cost(net,gpio) for net,gpio in selected.items())}

@@ -22,7 +22,7 @@ from .field_contract import load, verify_native, MARKER
 from .interface_contract import load_verified_interfaces
 from .interface_launches import current_launch_inventory, reserve_launches
 from .joint_repair import (visibility_points, search_paths, movable_ids, expansion_masks, trial_schedule,
-                           bounded_region, shared_blocker_trials)
+                           bounded_region, shared_blocker_trials, straight_joins, CutHistory)
 from .joint_repair_contract import (NativeRepairResult, replace_field, component_obligations, require_components,
                                     require_partition_merges, publish_verified, splice_copper)
 
@@ -408,6 +408,7 @@ def repair_saved(request,*,deadline):
     def finish():return result.retain_native(board,graph,trial,items,router,current_graph,proof,actual,tail_result,retired_owners)
     proof_reserve=min(15,max(3,(deadline-time.monotonic())*.2));search_end=deadline-proof_reserve
 
+    history=CutHistory(before['tracks'])
     def attempt(plans,removed,reverse,contact_cache,search_stop,proof_stop,*,shared=(),feedback=None,feedback_trial=False):
         nonlocal trial,items,router,current_graph,proof,actual,tail_result,retired_owners
         target_nets=[plan['net'] for plan in plans]
@@ -515,6 +516,8 @@ def repair_saved(request,*,deadline):
                     feedback.clear()
                 else:
                     row['feedback_removed_ids']=sorted(grown)
+            if not isinstance(error,TimeoutError) and history.observe(row):
+                row['restore_conflicts']=history.penalty(removed)
             return False
 
     # Keep most of the existing budget available for single-target fallback.
@@ -535,13 +538,21 @@ def repair_saved(request,*,deadline):
                 plans=[]
             batches.append(plans)
         contact_cache={}
-        for plans,removed,shared in shared_blocker_trials(batches):
+        def clear_joint(net,face,width,joint,pair):
+            disk=p.SHAPE_CIRCLE(vec(joint),width//2)
+            return not any(node['net']==net and face in node['shapes']
+                           and node['item'].m_Uuid.AsString() not in pair
+                           and p.SHAPE.Collide(disk,node['shapes'][face],0)
+                           for node in graph['nodes'])
+        cuts={u for batch in batches for plan in batch for u in plan['removed']}
+        joins=straight_joins(before['tracks'],cuts,clear_joint)
+        for plans,removed,shared in shared_blocker_trials(batches,joins=joins):
             if time.monotonic()>=group_stop-2:break
             if attempt(plans,removed,False,contact_cache,group_stop-2,group_stop,shared=shared):
                 return finish()
 
-    for target in targets:
-        if time.monotonic()>=search_end:break
+    def solo(target):
+        # Keep each target's expansion and feedback state when yielding to a sibling.
         with reserve_launches(ports,resolved=resolved,repair_reserved=held):
             plans,region=_plans(board,graph,target,field,generated,protected,min(search_end,time.monotonic()+20))
         result.setdefault('discovery',[]).append({'net':target[3],'plans':len(plans),'region':region.bounds,'search':getattr(region,'diagnostic',{})})
@@ -553,13 +564,27 @@ def repair_saved(request,*,deadline):
             missing=set(removed)-set(contact_cache)
             if missing and time.monotonic()<search_end:contact_cache.update(_adjacency(graph,missing,search_end))
             return expansion_masks(removed,contact_cache,plan['soft'])
-        for plan,removed,reverse in trial_schedule(plans,expand,feedback=lambda plan,removed:expansion_feedback.get((id(plan),removed))):
+        for plan,removed,reverse in trial_schedule(plans,expand,history=history,feedback=lambda plan,removed:expansion_feedback.get((id(plan),removed))):
             if time.monotonic()>=search_end:break
             feedback={}
             if attempt((plan,),removed,reverse,contact_cache,search_end,deadline,feedback=feedback,
                        feedback_trial=any(key[0]==id(plan) and mask==removed for key,mask in expansion_feedback.items())):
-                return finish()
+                return
             if feedback.get('removed_ids'):
                 expansion_feedback[(id(plan),frozenset(removed))]=frozenset(removed)|frozenset(feedback['removed_ids'])
+            if len(targets)>1 and result['attempts'][-1].get('restore_conflicts'):
+                yield
+
+    # Another target may be soluble on its own even if a common cut is expensive.
+    # Resume in discovery order without duplicating any search or removal trial.
+    pending=[solo(target) for target in targets]
+    while pending and time.monotonic()<search_end:
+        stream=pending.pop(0)
+        try:
+            next(stream)
+        except StopIteration:
+            if result['accepted']:return finish()
+        else:
+            pending.append(stream)
     result['reason']='No bounded joint replacement passed complete native proof'
     return finish()

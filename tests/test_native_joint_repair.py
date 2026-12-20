@@ -33,8 +33,9 @@ def joint_report(tmp_path_factory):
     return report
 
 
-def test_joint_repair_commits_two_targets_after_restoring_one_shared_blocker(tmp_path):
-    result = run_probe(tmp_path / "cases", "group")["cases"]["group"]
+@pytest.mark.parametrize("case", ["group", "group-split", "group-seam"])
+def test_joint_repair_commits_two_targets_after_restoring_one_shared_blocker(tmp_path, case):
+    result = run_probe(tmp_path / "cases", case)["cases"][case]
     assert result["fixture_native_preflight"]
     assert result["accepted_as_expected"]
     assert result["shared_blocker_group"]

@@ -36,7 +36,7 @@ def apply_matrix_gpio(board,cfg,*,excluded_gpios=(),banked=False,preferred_banks
             side=('E' if dx>0 else 'W') if abs(dx)>abs(dy) else ('S' if dy>0 else 'N')
             banks[side].append(gpio)
         for side,rows in banks.items():rows.sort(key=lambda g:(locations[g][0 if side in ('N','S') else 1],g))
-    updated,receipt=assign_matrix_gpio(cfg,locations,centroids,excluded_gpios=excluded_gpios,banks=banks,preferred_banks=preferred_banks,uncertain_gpios=uncertain_gpios,unwitnessed_gpios=unwitnessed_gpios,matrix_center_x=center.x if banked else None)
+    updated,receipt=assign_matrix_gpio(cfg,locations,centroids,excluded_gpios=excluded_gpios,banks=banks,preferred_banks=preferred_banks,uncertain_gpios=uncertain_gpios,unwitnessed_gpios=unwitnessed_gpios,matrix_center_x=center.x if banked else None,matrix_center_y=center.y if banked else None,field_points=targets)
     new_part=next(part for part in updated['parts'] if part['ref']=='U_MCU')
     for pad in chip.Pads():
         number=pad.GetNumber()

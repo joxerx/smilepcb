@@ -555,7 +555,8 @@ if pose:
       print(json.dumps(result));raise SystemExit(0)
     from smilepcb.keyboard_routing.retained_field import retaining
     from smilepcb.keyboard_routing.feeder_budget import planning
-    with retaining(retained), planning(request.get('search_lookahead'),alternative=(
+    scout_until = started + request['scout_seconds'] if request.get('scout_seconds') else None
+    with retaining(retained), planning(request.get('search_lookahead'),scout_until=scout_until,alternative=(
       request.get('has_next_pose') and draft is not None and draft.alternative)):
      cfg,result['ordered_controller']=prepare_ordered_controller(board,cfg,deadline=stop-1,recovery_deadline=placement_stop-1,complete_matrix=request.get('complete_collector_matrix',False),on_rejection=rejected_matrix if request.get('complete_collector_matrix') else None,exit_bounds_nm=core_exit_frame_nm,prepared_usb=prepared_usb,usb_max_length_nm=request.get('usb_max_length_nm',...),**({'module_power_ids':recovery_ids} if recovery_ids is not None else {}),**source_options)
    if not result['ordered_controller']['accepted']:

@@ -17,7 +17,7 @@ LED_SYMBOL = 'KeyboardParts:MINI_E'
 CONTROLLER_BOUNDS = [-22.05,-6.05,43.525,8.775]
 
 
-def design(layout, *, controller_origin_mm=None):
+def design(layout, *, controller_origin_mm=None, spines=False):
     layout = deepcopy(layout)
     count = len(layout['keys'])
     # Engineering allocations retain the earlier conservative 60 mA/LED model.
@@ -53,9 +53,9 @@ def design(layout, *, controller_origin_mm=None):
             if not nets[pad].startswith('NC_'): raise ValueError('Reserved MCU pin conflict')
             nets[pad] = prefix+str(i)
     if layout['rgb']:
-        nets[gpio_pads['B8']] = 'RGB_DATA'
-        nets[gpio_pads['B9']] = 'RGB_ENABLE'
-        nets[gpio_pads['F1']] = 'RGB_OUTPUT_ENABLE'
+        nets[gpio_pads[layout['gpio']['rgb_data'] if spines else 'B8']] = 'RGB_DATA'
+        nets[gpio_pads[layout['gpio']['rgb_enable'] if spines else 'B9']] = 'RGB_ENABLE'
+        nets[gpio_pads[layout['gpio']['rgb_output_enable'] if spines else 'F1']] = 'RGB_OUTPUT_ENABLE'
     add('U_MCU', 'MCU_ST_STM32F0:STM32F072CBTx', 'Package_QFP:LQFP-48_7x7mm_P0.5mm', nets,
         (0, 0), 'STM32F072CBT6', no_connect=[n for n, v in nets.items() if v.startswith('NC_')])
     add('J_UDB', 'Connector_Generic_MountingPin:Conn_01x04_MountingPin',
@@ -101,9 +101,12 @@ def design(layout, *, controller_origin_mm=None):
                 if controller_origin_mm is None else controller_origin_mm)
         driver=next(p for p in parts if p['ref']=='R_RGB')
         source=[origin[i]+driver['pcb'][i] for i in range(2)]
-        layout['rgb_order'],rgb_routing=rgb_chain(layout,source)
+        if spines:
+            rgb_routing = {'method':'alternating intact ranks from the controller edge'}
+        else:
+            layout['rgb_order'],rgb_routing=rgb_chain(layout,source)
     led_rotations={}
-    if layout['rgb']:
+    if layout['rgb'] and not spines:
         positions={key['id']:tuple(round(x*1e6) for x in led_site(key)) for key in layout['keys']}
         led_rotations=chain_rotations(layout['rgb_order'],positions,data_offsets_nm(),
             side='B.Cu',lead_nm=tuple(round(value*1000000) for value in source),
@@ -123,7 +126,15 @@ def design(layout, *, controller_origin_mm=None):
                 {},(x,y),'MX PCB stabilizer',side=side,rotation=rotation+angle,region='mechanical')
         if layout['rgb']:
             index = led_index[i]
-            add('LED'+str(i),LED_SYMBOL,'KeyboardParts:MINI_E',
+            output = 'RGB_'+str(index+1) if index<count-1 else 'NC_RGB_END'
+            if spines:
+                add('LED'+str(i),'LED:SK6812MINI-E',
+                    'LED_SMD:LED_SK6812MINI-E_3.2x2.8mm_P1.5mm_ReverseMount',
+                    {'1':'GND','2':'RGB_'+str(index),'3':'+5V_RGB','4':output},
+                    led_site(key),'SK6812MINI-E',side='B.Cu',
+                    no_connect=['4'] if index==count-1 else None,region='rgb')
+            else:
+                add('LED'+str(i),LED_SYMBOL,'KeyboardParts:MINI_E',
                 {'1':'+5V_RGB','2':'RGB_'+str(index+1) if index<count-1 else 'NC_RGB_END',
                  '3':'RGB_'+str(index),'4':'GND'},led_site(key),'SK6812MINI-E Rev02',
                 side='B.Cu',rotation=led_rotations[i]+angle,no_connect=['2'] if index==count-1 else None,region='rgb')
@@ -140,7 +151,7 @@ def design(layout, *, controller_origin_mm=None):
             item.update(r=key['angle_deg'],rx=item['x']+item['w']/2,ry=item['y']+item['h']/2)
     if layout['rgb']:
         by_id = {k['id']:k for k in layout['keys']}
-        qmk.update(features={'rgb_matrix':True},ws2812={'pin':'B8','driver':'bitbang'},
+        qmk.update(features={'rgb_matrix':True},ws2812={'pin':layout['gpio']['rgb_data'] if spines else 'B8','driver':'bitbang'},
                    rgb_matrix={'driver':'ws2812','max_brightness':brightness,'sleep':True,
                                'default':{'on':False,'val':brightness},
                                'layout':[{'matrix':by_id[i]['matrix'],

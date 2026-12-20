@@ -1,22 +1,33 @@
 """Opt-in MCU feeder search. Other local routers keep their time budgets."""
 from contextlib import contextmanager
 from contextvars import ContextVar
+from time import monotonic
 
 
 _mode = ContextVar('feeder_budget', default=None)
+_scout_until = ContextVar('scout_matrix_feeders', default=None)
 
 
 @contextmanager
-def planning(enabled, *, alternative=False):
+def planning(enabled, *, alternative=False, scout_until=None):
     token = _mode.set(bool(alternative) if enabled else None)
+    scout_token = _scout_until.set(scout_until if enabled else None)
     try:
         yield
     finally:
+        _scout_until.reset(scout_token)
         _mode.reset(token)
 
 
 def enabled():
     return _mode.get() is not None
+
+
+def defer_repair(missing, batch):
+    """Only postpone the expensive blocker ladder after a failed joint attempt."""
+    until = _scout_until.get()
+    return (until is not None and monotonic() < until and len(missing) > 1 and batch is not None
+            and batch.get('accepted') is False)
 
 
 def stalled(previous, current):

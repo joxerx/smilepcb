@@ -2,6 +2,20 @@
 
 Changes are recorded here and on the GitHub Releases page.
 
+## 2.0.0 (2026-12-20)
+
+- Add [`--auto-route`](docs/auto-route.md) to select a router from the layout
+  and record the choice in `selection.json`. Existing commands keep the
+  general router. Use `--spine-first` to require the new circuit.
+- Route repeated switch and LED cells with their rows and supply rails.
+  Bring columns to the STM32 in parallel groups with shared bends.
+- Retry eligible routing failures with the general engine from clean inputs.
+  Keep failed copper separate. Tool, USB, ERC and firmware errors stop the build.
+- Check the new circuit's BOM, GPIO assignments and firmware paths before
+  switching. The two examples use 0402 passives and SOD-323 diodes.
+- Refresh the [interactive replay](https://joxerx.github.io/smilepcb/?play=1)
+  and [qualification report](docs/qualification/2.0.0.json) from two RGB builds.
+
 ## 1.4.1 (2026-12-19)
 
 - Follow the local axes of rotated KLE groups when routing matrix lanes

@@ -7,10 +7,10 @@ const reduce = matchMedia('(prefers-reduced-motion: reduce)');
 const names = { compact68: 'Compact68', ansi61: 'ANSI61' };
 const stages = [
   ['Layout', 'The KLE layout defines the key positions. The config supplies keycodes and enables per-key RGB.'],
-  ['Placement', 'The switches, LEDs and STM32 are in place. Local power and the USB pair are routed.'],
-  ['Matrix', 'Rows and columns connect to the controller. Local LED connections are already in place.'],
-  ['RGB', 'The router connects the RGB chain and its power rails across the board.'],
-  ['Fanout', 'The router trims unused copper and aligns matching turns. Compare the STM32 area with the RGB step.']
+  ['Rows + RGB', 'Each row gets a matrix trace, an LED chain and a power rail. Zoom in to see the repeated connections.'],
+  ['Fanout', 'Columns join the STM32 in parallel groups. The router connects the rows and the USB pair.'],
+  ['Power', 'Power and control traces connect the STM32, regulator and RGB buffer.'],
+  ['Ground', 'Ground pours and stitching vias complete the board. Fills are hidden so you can inspect the traces.']
 ];
 const last = stages.length - 1;
 const netNames = { columns: 'Columns', rows: 'Rows', rgb: 'RGB', power: 'Power', usb: 'USB', ground: 'GND', local: 'Other' };

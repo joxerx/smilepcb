@@ -244,14 +244,41 @@ def tail_attachment(tail, buses):
     return name,point
 
 
-def trial_schedule(plans, expand, *, max_trials=32, feedback=None):
+class CutHistory:
+    """Local to one immutable input. Never turn a failed restoration into a ban."""
+
+    def __init__(self, tracks):
+        self.tracks = tracks
+        self.failures = {}
+
+    def observe(self, attempt):
+        steps = attempt['steps']
+        if (attempt['stage'] != 'restore' or not steps or steps[-1]['accepted']
+                or attempt.get('feedback_removed_ids')):
+            return False
+        # A failed restore concerns the displaced copper, not the target net.
+        failed = steps[-1]['net']
+        affected = [uid for uid in attempt['removed_ids'] if self.tracks[uid]['net'] == failed]
+        for uid in affected:
+            self.failures[uid] = self.failures.get(uid, 0) + 1
+        return bool(affected)
+
+    def penalty(self, cut):
+        return max((self.failures.get(uid, 0) for uid in cut), default=0)
+
+
+def trial_schedule(plans, expand, *, max_trials=32, feedback=None, history=None):
     """Round-robin target geometries before deeper removal/order retries."""
     from collections import deque
     queues=[deque([(frozenset(plan['removed']),False)]) for plan in plans]
     seen=[{(frozenset(plan['removed']),False)} for plan in plans];count=0;feedback_used=set()
     while any(queues) and count<max_trials:
-        for index,plan in enumerate(plans):
-            if not queues[index]:continue
+        pending=[i for i,queue in enumerate(queues) if queue]
+        while pending:
+            index = (min(pending, key=lambda i: history.penalty(queues[i][0][0]))
+                     if history is not None else pending[0])
+            pending.remove(index)
+            plan=plans[index]
             removed,reverse=queues[index].popleft();count+=1
             yield plan,removed,reverse
             if count>=max_trials:return
@@ -272,8 +299,45 @@ def trial_schedule(plans, expand, *, max_trials=32, feedback=None):
                         seen[index].add(value);queues[index].append(value)
 
 
-def shared_blocker_trials(proposals):
-    """Select up to four trials whose targets hit the same movable UUID."""
+def straight_joins(tracks, selected, clear_joint):
+    """Only join abutting straight pieces, with no third contact at the seam."""
+    ends = {}
+    for uid in sorted(selected):
+        track = tracks[uid]
+        if track['class'] != 'PCB_TRACK' or track['locked'] or not track['net']:
+            continue
+        a, b = tuple(track['start']), tuple(track['end'])
+        for joint, other in ((a, b), (b, a)):
+            key = track['net'], track['layer'], track['width'], joint
+            ends.setdefault(key, []).append((uid, other[0]-joint[0], other[1]-joint[1]))
+    joins = []
+    for (net, face, width, joint), pieces in ends.items():
+        if len(pieces) != 2:
+            continue
+        (a, x, y), (b, u, v) = pieces
+        if x*v == y*u and x*u + y*v < 0 and clear_joint(net, face, width, joint, {a, b}):
+            joins.append((a, b))
+    return joins
+
+
+def _common_run(cuts, removed, joins):
+    # Never infer a connection through an object outside the proposed cuts.
+    for uid in sorted(cuts[0]):
+        run = {uid}
+        while True:
+            prior = len(run)
+            for a, b in joins:
+                if a in removed and b in removed and (a in run or b in run):
+                    run.update((a, b))
+            if len(run) == prior:
+                break
+        if all(run & cut for cut in cuts):
+            return frozenset(run)
+    return frozenset()
+
+
+def shared_blocker_trials(proposals, *, joins=()):
+    """Select up to four trials whose targets hit the same movable run."""
     # A discovered hard-only alternative is evidence against a shared bottleneck.
     blocked = [rows[:4] for rows in proposals[:6] if rows and all(plan['removed'] for plan in rows)]
     blocked.sort(key=len)
@@ -282,16 +346,21 @@ def shared_blocker_trials(proposals):
         for targets in itertools.combinations(blocked, size):
             for plans in itertools.product(*targets):
                 cuts = [frozenset(plan['removed']) for plan in plans]
-                shared = frozenset.intersection(*cuts)
-                if not shared:
-                    continue
                 removed = frozenset.union(*cuts)
                 if len(removed) > 16 or any(not removed <= plan['soft'] for plan in plans):
+                    continue
+                shared = frozenset.intersection(*cuts)
+                if not shared and joins:
+                    shared = _common_run(cuts, removed, joins)
+                if not shared:
                     continue
                 pads = [plan['target_pads'] for plan in plans]
                 if len(set().union(*pads)) != sum(map(len, pads)):
                     continue
-                rank = (-size, len(removed), -len(shared), sum(plan['cost'] for plan in plans))
+                # Count a straight run once, even if both cuts use separate IDs.
+                seams = sum(a in removed and b in removed for a, b in joins)
+                common = sum(a in shared and b in shared for a, b in joins)
+                rank = (-size, len(removed)-seams, common-len(shared), sum(plan['cost'] for plan in plans))
                 trials.append((rank, plans, removed, shared))
     trials.sort(key=lambda trial: trial[0])
     return [(plans, removed, shared) for _, plans, removed, shared in trials[:4]]

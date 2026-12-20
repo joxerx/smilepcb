@@ -133,6 +133,44 @@ def layout_inputs(kle_file, config_file=None, *, matrix_style='standard', rgb=Fa
     return layout, data
 
 
+def _choose_route(args, layout, out, input_hashes, tools, general):
+    """Bounded selection. Both engines consume the same validated inputs."""
+    from smilepcb.keyboard_process import COMPACT_VIAS
+    from smilepcb.keyboard_routing.spine_plan import SpineUnavailable
+
+    def select(engine, reason, rejected=False):
+        choice = dict(mode='auto', engine=engine, reason=reason, routing_quality=args.routing_quality,
+                      rejected_attempt='rejected-spine' if rejected else None)
+        (out/'selection.json').write_text(json.dumps(choice, indent=2)+'\n')
+        print(f'Routing: {engine} ({reason})', file=sys.stderr, flush=True)
+        return choice
+
+    if not layout['rgb'] or any(k.get('angle_deg') for k in layout['keys']):
+        choice = select('general', 'Rotated keys' if layout['rgb'] else 'RGB disabled')
+    elif args.process_profile != COMPACT_VIAS or args.routing_quality != 'turns':
+        choice = select('general', 'Requested process or routing quality requires general routing')
+    else:
+        configure_kicad(tools, out)
+        from .spine_build import build
+        try:
+            result = build(layout, out, input_hashes, tools, args)
+        except SpineUnavailable as error:
+            # Only move products of this attempt, never the input and source
+            # snapshots. A rejected project must not be seen as the final one.
+            rejected = (out/'finished').exists()
+            if rejected:
+                failed = out/'rejected-spine'
+                failed.mkdir()
+                for name in ('finished', 'netlist.xml', 'routing.log', 'checks'):
+                    if (out/name).exists():
+                        (out/name).rename(failed/name)
+            choice = select('general', str(error), rejected)
+        else:
+            choice = select('spine-first', 'Ordered trunks fit and passed validation')
+            return result, choice
+    return general(), choice
+
+
 def _execute(kle_file,config_file,tools_file,output,controller_source,args):
     kle_file,tools_file=map(Path,(kle_file,tools_file))
     output=Path(output)
@@ -143,6 +181,9 @@ def _execute(kle_file,config_file,tools_file,output,controller_source,args):
     layout,input_bytes=layout_inputs(kle_file,config_file,matrix_style=getattr(args,'matrix_style','standard'),rgb=args.rgb)
     from smilepcb.keyboard_process import process_rules
     from smilepcb.routing_quality import quality_profile
+    if getattr(args, 'auto_quality', False) and any(k.get('angle_deg') for k in layout['keys']):
+        # Oblique rows need repeated small changes of direction at cluster boundaries.
+        args.routing_quality = 'legacy'
     process_rules(args.process_profile);quality_profile(args.routing_quality)
     if type(args.placement_attempts) is not int or not 1<=args.placement_attempts<=8:raise ValueError('Placement attempts must be 1..8')
     if type(args.completion_budget_s) is not int or not 120<=args.completion_budget_s<=3600:raise ValueError('Completion budget must be 120..3600 seconds')
@@ -156,8 +197,9 @@ def _execute(kle_file,config_file,tools_file,output,controller_source,args):
     if type(getattr(args,'component_corridors',False)) is not bool:raise ValueError('Component corridors must be boolean')
     if getattr(args,'component_corridors',False) and not (args.native_staged and getattr(args,'unified_controller_plan',False)):raise ValueError('Component corridors require native staging and unified controller planning')
     tools=load_tools(tools_file)
-    source_files=validate_controller_source(controller_source)
-    if out.is_relative_to(Path(controller_source).resolve()):raise ValueError('Output must be outside the read-only controller source')
+    spine = getattr(args, 'spine_first', False)
+    source_files = {} if spine else validate_controller_source(controller_source)
+    if not spine and out.is_relative_to(Path(controller_source).resolve()):raise ValueError('Output must be outside the read-only controller source')
     args.tools=str(tools_file.resolve())
     if not hasattr(args,'fixture'):args.fixture='keyboard'
     source_hashes={name:digest(path) for name,path in source_files.items()}
@@ -165,19 +207,33 @@ def _execute(kle_file,config_file,tools_file,output,controller_source,args):
     out.mkdir(parents=True,exist_ok=False)
     inputs=out/'inputs';inputs.mkdir()
     for name,value in input_bytes.items():(inputs/name).write_bytes(value)
-    source_copy=out/'sources/le-chiffre';source_copy.mkdir(parents=True)
+    source_copy=out/'sources/le-chiffre'
+    if source_files:source_copy.mkdir(parents=True)
     for name,path in source_files.items():shutil.copyfile(path,source_copy/name)
     try:
         with run_context(out,inputs):
-            return _pipeline(args,layout,kle_file,config_file,out,inputs,source_files,source_hashes,input_hashes,tools)
+            if spine:
+                configure_kicad(tools, out)
+                from .spine_build import build
+                return build(layout, out, input_hashes, tools, args)
+            def general():
+                return _pipeline(args,layout,kle_file,config_file,out,inputs,source_files,source_hashes,input_hashes,tools)
+            if not getattr(args, 'auto_route', False):
+                return general()
+            result, selection = _choose_route(args, layout, out, input_hashes, tools, general)
+            if any(digest(inputs/name)!=sha for name,sha in input_hashes.items()):
+                raise ValueError('Saved layout inputs changed during generation')
+            result['route_selection'] = selection
+            (out/'result.json').write_text(json.dumps(result, indent=2)+'\n')
+            return result
     except BaseException as error:
         progress=json.loads((out/'progress.json').read_text()) if (out/'progress.json').exists() else {}
         (out/'failure.json').write_text(json.dumps({'complete':False,'stage':progress.get('stage','generation'),'error':str(error)},indent=2)+'\n')
         raise
 
 
-def generate_keyboard(kle_file,config_file=None,tools_file=None,output=None,*,controller_source,rgb=False,
-                      process_profile='fr4-2l-1oz-0p5-0p2',routing_quality='turns',
+def generate_keyboard(kle_file,config_file=None,tools_file=None,output=None,*,controller_source=None,spine_first=False,auto_route=False,rgb=False,
+                      process_profile='fr4-2l-1oz-0p5-0p2',routing_quality=...,
                       completion_budget_s=3600,placement_attempts=8,placement_budget_s=220,coherent_via_banks=False,unified_controller_plan=False,component_corridors=False,usb_max_length_nm=...,matrix_style="standard",fast_finish=False,field_first=False,retain_field=False,trial_fill=False,search_lookahead=False):
     """Generate from KLE with an optional explicit keymap and require native/QMK proof."""
     if tools_file is None or output is None:
@@ -187,10 +243,33 @@ def generate_keyboard(kle_file,config_file=None,tools_file=None,output=None,*,co
     if type(component_corridors) is not bool:raise ValueError('Component corridors must be boolean')
     if component_corridors and not unified_controller_plan:raise ValueError('Component corridors require unified controller planning')
     usb_max_length_nm=resolve_usb_max_length_nm(usb_max_length_nm)
-    args=SimpleNamespace(matrix_style=matrix_style,component_corridors=component_corridors,usb_max_length_nm=usb_max_length_nm,unified_controller_plan=unified_controller_plan,coherent_via_banks=coherent_via_banks,native_staged=True,process_profile=process_profile,routing_quality=routing_quality,
+    auto_quality = auto_route and routing_quality is ...
+    if routing_quality is ...:
+        routing_quality = 'turns'
+    args=SimpleNamespace(auto_quality=auto_quality,matrix_style=matrix_style,component_corridors=component_corridors,usb_max_length_nm=usb_max_length_nm,unified_controller_plan=unified_controller_plan,coherent_via_banks=coherent_via_banks,native_staged=True,process_profile=process_profile,routing_quality=routing_quality,
         completion_budget_s=completion_budget_s,placement_attempts=placement_attempts,placement_budget_s=placement_budget_s,
         preserve_core_routing=False,optimize_matrix_gpio=True,stop_after_placement=False,
         joint_controller=False,joint_board=False,with_fanout=False,routing_candidates=1)
+    if type(auto_route) is not bool or (auto_route and (spine_first or controller_source is None)):
+        raise ValueError('Automatic routing requires --controller-source instead of --spine-first')
+    if type(spine_first) is not bool or spine_first != (controller_source is None):
+        raise ValueError('Select either a controller source or the built-in paired spines')
+    args.auto_route = auto_route
+    if auto_route:
+        if any((coherent_via_banks, unified_controller_plan, component_corridors, fast_finish,
+                field_first, retain_field, trial_fill, search_lookahead)):
+            raise ValueError('Select automatic routing or explicit general planner options')
+        args.matrix_style = 'ordered'
+        args.unified_controller_plan = args.component_corridors = args.coherent_via_banks = True
+        fast_finish = trial_fill = True
+    args.spine_first = spine_first
+    if spine_first:
+        from smilepcb.keyboard_process import COMPACT_VIAS
+        if process_profile != COMPACT_VIAS or routing_quality != 'turns' or any((
+                coherent_via_banks, unified_controller_plan, component_corridors, fast_finish,
+                field_first, retain_field, trial_fill, search_lookahead)):
+            raise ValueError('Paired spines require the compact process and no other planning options')
+        args.matrix_style = 'ordered'
     args.rgb = rgb
     if type(fast_finish) is not bool:
         raise ValueError('Fast finish must be boolean')
@@ -225,6 +304,31 @@ def _prefer_front(cfg, *, coherent=False):
             return 'F.Cu' in rows
     faces = [part.get('side') for part in field]
     return faces.count('B.Cu') > faces.count('F.Cu')
+
+
+def _placement_passes(count, deferred):
+    # Populate the queue lazily during the first pass. Do not spend a new
+    # placement slot on replay, or re-enter the queue during deep recovery.
+    for index in range(count):
+        yield index, None
+    for _, index, request in sorted(deferred, key=lambda item: item[:2]):
+        yield index, request
+
+
+def _deferred_request(request, result, spent):
+    if not request.get('scout_seconds') or result['status'] != 'access-rejected':
+        return None
+    matrix = result.get('ordered_controller', {}).get('matrix', {})
+    pending = matrix.get('pending_matrix', {})
+    remaining = int(request['budget_s'] - spent)
+    if (matrix.get('repair_scope') != 'deferred_multi_feeder_repair'
+            or len(pending) < 2 or remaining < 220):
+        return None
+    # Exclusions grow as later poses are visited. Preserve the original
+    # selection inputs and rebuild in a clean project after native rollback.
+    replay = deepcopy(request)
+    replay.update(budget_s=remaining, scout_seconds=0, has_next_pose=False)
+    return sum(pending.values()), replay
 
 
 def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files,source_hashes,input_hashes,tools):
@@ -269,14 +373,20 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
     batch=out/'layouts';batch.mkdir()
     accepted=None;rejected={False:[],True:[]};grid_phase={False:0,True:0};resume={};attempts=[];routed=[];base_angle=None
     swapped = False
-    for index in range(args.placement_attempts):
+    deferred = []
+    for index, replay in _placement_passes(args.placement_attempts, deferred):
         mirror=bool(index//4) if args.routing_candidates>1 else bool(index%2)
         if args.routing_candidates==1 and args.placement_attempts>1 and _prefer_front(
                 raw_cfg, coherent=getattr(args, 'coherent_via_banks', False)):
             mirror = not mirror
         if swapped:
             mirror = not mirror
-        attempt=out/('placement-'+str(index));project=attempt/'project';project.mkdir(parents=True)
+        if replay is not None:
+            mirror = replay['mirror_core']
+        # Evidence readers map each result to placement-<index>. Keep the
+        # rejected project and give each re-entry its own matching directory.
+        record_index = len(attempts)
+        attempt=out/('placement-'+str(record_index));project=attempt/'project';project.mkdir(parents=True)
         cfg=deepcopy(raw_cfg) if raw_cfg is not None else design(parse_layout((inputs/'layout.kle.json').read_text(),json.loads((inputs/'keyboard.json').read_text())),controller_origin_mm=(0,0))
         cfg['controller_recipe']={'name':'Le Chiffre STM32F072 local core','donor_commit':'57f64495c4b6dca1566b8ddbd464849c4023a56f','tile_sha256':digest(core_file),'tile_variant':normalized,'status':'experimental'}
         if module_project is not None:
@@ -286,10 +396,10 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
         else:create_libraries(project)
         (project/'model-before-placement.json').write_text(json.dumps(cfg,indent=2)+'\n')
         for filename in ('layout.kle.json','keyboard.json'):(project/filename).write_bytes((inputs/filename).read_bytes())
-        print('placement',index,'face','F.Cu' if mirror else 'B.Cu',file=sys.stderr,flush=True)
-        (out/'progress.json').write_text(json.dumps({'stage':'placement','attempt':index,
+        print('placement',record_index,'face','F.Cu' if mirror else 'B.Cu',file=sys.stderr,flush=True)
+        (out/'progress.json').write_text(json.dumps({'stage':'placement','attempt':record_index,
             'face':'F.Cu' if mirror else 'B.Cu','elapsed_s':time.monotonic()-started},indent=2)+'\n')
-        result=worker(scripts/'place.py',{'project':str(project),'core':str(core_file),'budget_s':args.placement_budget_s if args.native_staged else 80,
+        request={'project':str(project),'core':str(core_file),'budget_s':args.placement_budget_s if args.native_staged else 80,
             'access_budget_s':70,'require_controller_access':not (args.joint_controller or args.joint_board or args.native_staged),'fanout_rows':3 if args.native_staged else 0,'mirror_core':mirror,'excluded_core_poses':rejected[mirror],
             'core_rotation_deg':((base_angle+90*(index%4))%360 if args.routing_candidates>1 and base_angle is not None else None),
             'core_grid_phase':grid_phase[mirror],
@@ -303,7 +413,18 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
             **({'core_module':deepcopy(prepared_core)} if prepared_core is not None else {}),
             **({'coherent_via_banks':True} if getattr(args,'coherent_via_banks',False) else {}),
             **({'component_corridors':True} if getattr(args,'component_corridors',False) else {}),
-            **({'unified_controller_plan':True} if getattr(args,'unified_controller_plan',False) else {})},attempt/'placement.log',timeout_s=args.placement_budget_s+20 if args.native_staged else 90)
+            **({'unified_controller_plan':True} if getattr(args,'unified_controller_plan',False) else {})}
+        if replay is not None:
+            request = dict(replay, project=str(project))
+        elif (request.get('search_lookahead') and request['has_next_pose']
+                and args.routing_candidates == 1 and request['budget_s'] >= 440):
+            # Keep one full 220 s preparation window plus worker handoff.
+            request['scout_seconds'] = request['budget_s'] - 220 - 20
+        tick = time.monotonic()
+        result=worker(scripts/'place.py',request,attempt/'placement.log',timeout_s=request['budget_s']+20 if args.native_staged else 90)
+        later = _deferred_request(request, result, time.monotonic()-tick)
+        if later:
+            deferred.append((later[0], index, later[1]))
         if index == 0 and getattr(args,'field_first',False):
             actual = result['core_face'] == 'F.Cu'
             swapped, mirror = actual != mirror, actual
@@ -317,8 +438,15 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
             grid_phase[mirror]=_next_core_grid_phase(grid_phase[mirror],stats,single_candidate=args.routing_candidates==1)
         if args.native_staged and result.get('generation_profile')!=STAGED_GENERATION_PROFILE:
             raise ValueError('Placement generation profile differs from requested policy')
-        attempts.append({'index':index,'face':result['core_face'],'pose':result['core_pose'],'status':result['status'],
+        attempts.append({'index':record_index,'face':result['core_face'],'pose':result['core_pose'],'status':result['status'],
                          'controller_access':result.get('controller_access'),'matrix_gpio':result.get('matrix_gpio'),'elapsed_s':result['elapsed_s']})
+        if later:
+            attempts[-1]['deferred_gaps'] = later[0]
+        if replay is not None:
+            attempts[-1]['repair_replay_of'] = index
+            original = attempts[index]
+            if result['core_pose'] is not None and (result['core_face'], result['core_pose']) != (original['face'], original['pose']):
+                raise ValueError('Deferred placement replay changed its selected pose')
         (out/'placement-attempts.json').write_text(json.dumps(attempts,indent=2)+'\n')
         if result['status']=='placed':
             accepted=attempt

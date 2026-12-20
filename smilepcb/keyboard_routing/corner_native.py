@@ -12,7 +12,7 @@ from .visual_geometry import UniformNeighbors
 from .via_junction_polish import _pad_contacts_clear
 
 
-def _work(board, state, field, owned, protected, *, access_only=False):
+def _work(board, state, field, owned, protected, *, access_only=False, whole=False):
     # Centre contacts split paths even if two independent routes end on one pad.
     fixed = set()
     pads = defaultdict(dict)
@@ -53,7 +53,7 @@ def _work(board, state, field, owned, protected, *, access_only=False):
         for chain in chains(rows, fixed):
             ends = pads[chain['net'], chain['layer']]
             path = chain['path']
-            if 3 <= len(path) <= 32 and (access_only or corners(path, chain['width']) or
+            if 3 <= len(path) <= 32 and (whole or access_only or corners(path, chain['width']) or
                                          path[0] in ends or path[-1] in ends or
                                          any(stair_shortcuts(path, chain['width']))):
                 yield role, chain, ends
@@ -176,7 +176,250 @@ def _prune(board, original, field, owned, protected, removed, roles):
     return history
 
 
-def refine(board, field, *, owned, protected, deadline):
+def _continue_feeders(board, field, owned, protected, removed, roles, deadline, deferred):
+    """Select one joint extension. Do not edit the board during search."""
+    from functools import lru_cache
+    from .feeder_continuation import windows, plan, shared_corners
+    from .bundle_geometry import paths_clear
+    from .polish_geometry import valid_shape
+
+    current = dict(field, roles={**field['roles'], **roles})
+    work = _work(board, snapshot(board), current, owned | roles.keys(), protected, access_only=True)
+    chains = [dict(chain, role=role) for role, chain, _ in work if valid_shape(chain['path'])]
+    trials = windows(chains)
+    if not trials or time.monotonic() >= deadline:
+        return []
+    locks = shared_corners(chains)
+    router = LocalRouter(board, deadline=deadline, compact=True, deferred_zone_ids=deferred)
+    items = {t.m_Uuid.AsString(): t for t in board.GetTracks()}
+    via_points = {(t.GetNetname(), xy(t.GetPosition())) for t in items.values() if t.GetClass() == 'PCB_VIA'}
+
+    @lru_cache(maxsize=16384)
+    def collisions(i, a, b):
+        c = chains[i]
+        shape = p.SHAPE_SEGMENT(vec(a), vec(b), c['width'])
+        return frozenset(router.collisions(shape, c['layer'], c['net']))
+
+    # A proposal on an unfinished plane is advisory. Recheck the winning
+    # paths against a fresh native index and then refill the whole board.
+    proposals = []
+    search_until = deadline - 2
+    for trial in trials:
+        kind, _, _, group, pitch, old = trial
+        if time.monotonic() >= search_until:
+            break
+        if kind and not all((chains[t.index]['net'], chains[t.index]['path'][-1 if t.reverse else 0])
+                            in via_points for t in group):
+            continue
+        bundle = [chains[t.index] for t in group]
+        skip = {u for c in bundle for u in c['ids']}
+        gap = max(router.minimum_clearance, *(router.net_clearances.get(c['net'], 0) for c in bundle))
+        def clear(i, path):
+            return all(collisions(i, a, b) <= skip for a, b in zip(path, path[1:]))
+        result = plan(trial, locks, gap, clear, search_until)
+        if not result:
+            continue
+        score, paths = result
+        proposals.append((score, paths, bundle, skip, gap, old, pitch, kind))
+
+    for score, paths, bundle, skip, gap, old, pitch, kind in sorted(proposals, key=lambda q:q[0], reverse=True):
+        if time.monotonic() >= deadline:
+            break
+        if not paths_clear(paths, [c['width'] for c in bundle], gap):
+            continue
+        check = LocalRouter(board, deadline=deadline, compact=True, ignored_copper=skip, deferred_zone_ids=deferred)
+        if not all(_clear(board, check, items, path, c, skip) for path, c in zip(paths, bundle)):
+            continue
+        if time.monotonic() >= deadline:
+            break
+        for c, path in zip(bundle, paths):
+            if list(path) == c['path']:
+                continue
+            for uid in c['ids']:
+                board.Delete(items[uid])
+                if uid in roles:
+                    del roles[uid]
+                else:
+                    removed.add(uid)
+            for track in _install(board, path, c):
+                roles[track.m_Uuid.AsString()] = c['role']
+        return [dict(nets=[c['net'] for c in bundle], layer=board.GetLayerName(bundle[0]['layer']),
+                     mode='via' if kind else 'straight', pitch_nm=pitch, common_nm=score[1],
+                     length_change_nm=-round(score[2]), before=[c['path'] for c in bundle], after=paths)]
+    return []
+
+
+def _slide_diagonals(board, tracks, rails, field, eligible, protected, deadline, deferred,
+                     removed, original, before):
+    """Replace a generated through via and both its arms on the trial board."""
+    from . import via_junction_polish as junction
+    from .diagonal_junction import proposals
+    from .role_quality import projected_tracks
+    from .route_cohesion import RouteIndex, family
+
+    nets = {n for (n,_,_,_), spans in rails.items()
+            if family(n) in ('rgb', 'power') and any(c is not None for _,_,c in spans)}
+    if not nets or time.monotonic() >= deadline:
+        return [], before
+    blocked = ((tracks.keys() - eligible) | protected | field['prerequisite_tracks'].keys()
+               | field['roles'].keys()) & tracks.keys()
+    try:
+        stars = junction.via_stars(board, eligible_nets=nets, protected_ids=blocked,
+                                   deadline=deadline, deferred_zone_ids=deferred)
+    except TimeoutError:
+        return [], before
+
+    moves = []
+    items = {t.m_Uuid.AsString(): t for t in board.GetTracks()}
+    used = set()
+    for star in stars:
+        if time.monotonic() >= deadline-1:
+            break
+        ids = set(star['track_rows'])
+        if ids & used:
+            continue
+        options = sorted(proposals(star, rails))
+        if not options:
+            continue
+        oracle = junction._oracle(board, star, deadline, deferred)
+        if not junction._old_contacts_clear(board, star, oracle):
+            continue
+        uid, net = star['via_id'], star['net']
+        for *_, site, paths in options:
+            if time.monotonic() >= deadline-1:
+                return moves, before
+            if not junction._admissible(board, star, site, paths, oracle):
+                continue
+            legs = [(arm['layer'], net, arm['width'], path)
+                    for arm,path in zip(star['arms'], paths)]
+            trial = projected_tracks(tracks, ids, legs)
+            trial[uid] = dict(tracks[uid], start=site, end=site)
+            after = RouteIndex(trial).summary(trial)
+            # Equal gaps may have a lower pairwise weight than one tight pair.
+            # Preserve measured support, coordinated turns and the overall merit.
+            if (after['score'] <= before['score'] or after['bends'] >= before['bends']
+                    or any(after[k] < before[k] for k in ('shared_turns','members','via_members'))
+                    or any(after['groups'][k]['parallel']+1 < row['parallel']
+                           for k,row in before['groups'].items())):
+                continue
+            if time.monotonic() >= deadline:
+                return moves, before
+            # Keep source identities immutable. The outer finish transaction
+            # checks fresh ownership, connectivity, planes and saved geometry.
+            via = items[uid].Duplicate()
+            via.SetUuid(p.KIID())
+            via.SetPosition(vec(site))
+            for u in ids:
+                board.Delete(items[u])
+            board.Add(via)
+            for arm,path in zip(star['arms'],paths):
+                list(_install(board,path,arm))
+            removed.update(ids & original.keys())
+            used.update(ids)
+            moves.append(dict(net=net, old_via=star['origin'], new_via=site,
+                              layers=[board.GetLayerName(a['layer']) for a in star['arms']],
+                              before=[a['path'] for a in star['arms']], after=paths))
+            tracks = snapshot(board)['tracks']
+            before = after
+            break
+    return moves, before
+
+
+def _whole_routes(board, field, owned, protected, removed, roles, deadline, deferred, original,
+                  previous=None):
+    """Propose disjoint edits, then score the entire projected board before emission."""
+    from .bundle_polish import _box
+    from .role_quality import projected_tracks
+    from .diagonal_junction import guides, shared_segments
+    from .route_cohesion import RouteIndex, candidates, family, improves, MM
+
+    state = snapshot(board)
+    tracks = state['tracks']
+    current = dict(field, roles={**field['roles'], **roles})
+    eligible = owned | (tracks.keys()-original.keys())
+    index = RouteIndex(tracks)
+    rails = guides(index)
+    before = previous if previous is not None else index.summary(tracks)
+    report = dict(before=before, after=before, changes=[], junctions=[], proposed=0)
+    if previous is None and rails:
+        moves, before = _slide_diagonals(board, tracks, rails, current, eligible, protected,
+                                         deadline-8, deferred, removed, original, before)
+        if moves:
+            report.update(junctions=moves, after=before)
+            state = snapshot(board)
+            tracks = state['tracks']
+            eligible = owned | (tracks.keys()-original.keys())
+            index = RouteIndex(tracks)
+            rails = guides(index)
+    router = LocalRouter(board, deadline=deadline, compact=True, deferred_zone_ids=deferred)
+    options = []
+    for role, chain, _ in _work(board, state, current, eligible, protected, whole=True):
+        if time.monotonic() >= deadline-3:
+            return report
+        net = chain['net']
+        if not family(net) or (family(net) == 'matrix' and not role):
+            continue
+        clearance = max(router.minimum_clearance, router.net_clearances.get(net, 0))
+        # A long pair elsewhere must not displace a three-lane diagonal.
+        if any(shared_segments(rails,chain)):
+            continue
+        choices = candidates(index, chain, clearance)
+        if choices:
+            options.append((choices, chain, role))
+
+    report['proposed'] = len(options)
+    items = {t.m_Uuid.AsString(): t for t in board.GetTracks()}
+    by_net = defaultdict(list)
+    for t in items.values():
+        by_net[t.GetNetname()].append(t)
+    selected, regions = [], []
+    for choices, chain, role in sorted(options, key=lambda x: (
+            -x[0][0][0], x[1]['net'], x[1]['layer'], x[1]['path'])):
+        if time.monotonic() >= deadline-3:
+            break
+        net, face = chain['net'], chain['layer']
+        skip = set(chain['ids'])
+        if not _clear(board, router, items, chain['path'], chain, skip, same_net=by_net[net]):
+            continue
+        for _, path in choices:
+            if time.monotonic() >= deadline-3:
+                return report
+            # No two edits may share a neighbourhood on the same layer.
+            x,y,r,b = _box([*path, *chain['path']])
+            if any(face == layer and not (r+MM < left or right+MM < x or
+                                          b+MM < top or bottom+MM < y)
+                   for layer,left,top,right,bottom in regions):
+                continue
+            if _clear(board, router, items, path, chain, skip, same_net=by_net[net]):
+                selected.append((chain, role, path))
+                regions.append((face,x,y,r,b))
+                break
+
+    if not selected or time.monotonic() >= deadline-2:
+        return report
+    skip = {u for c,_,_ in selected for u in c['ids']}
+    legs = [(c['layer'],c['net'],c['width'],path) for c,_,path in selected]
+    trial = projected_tracks(tracks, skip, legs)
+    after = RouteIndex(trial).summary(trial)
+    if not improves(before, after) or time.monotonic() >= deadline:
+        return report
+
+    for chain, role, path in selected:
+        for uid in chain['ids']:
+            board.Delete(items[uid])
+            roles.pop(uid, None)
+            if uid in original:
+                removed.add(uid)
+        for t in _install(board, path, chain):
+            if role is not None:
+                roles[t.m_Uuid.AsString()] = role
+        report['changes'].append(dict(net=chain['net'], layer=board.GetLayerName(chain['layer']),
+                                      before=chain['path'], after=path))
+    report['after'] = after
+    return report
+
+
+def refine(board, field, *, owned, protected, deadline, cfg=None):
     state = snapshot(board)
     work = list(_work(board, state, field, owned, protected))
     from .shared_turns import stable_runs
@@ -251,7 +494,25 @@ def refine(board, field, *, owned, protected, deadline):
             break
         bundles.extend(changed)
     contacts = _prune(board, state['tracks'], field, owned, protected, removed, roles)
+    carries = []
+    # Rotated layouts have a separate local-frame pass below.
+    if not field.get('frame_pads') and deadline-time.monotonic()>10:
+        carries = _continue_feeders(board,field,owned,protected,removed,roles,
+                                    min(deadline-6,time.monotonic()+9),deferred)
     tilted, continued, transitions = [], [], []
+    routes = None
+    if not field.get('frame_pads') and deadline-time.monotonic() > 12:
+        until = min(deadline-6, time.monotonic()+18)
+        routes = _whole_routes(board, field, owned, protected, removed, roles,
+                               until, deferred, state['tracks'])
+        # A nearby alternative may now follow a newly accepted rail. Refresh
+        # the physical index after the first batch, keeping its verified score.
+        if routes['changes'] and time.monotonic()+4 < until:
+            second = _whole_routes(board, field, owned, protected, removed, roles,
+                                   until, deferred, state['tracks'], routes['after'])
+            routes['after'] = second['after']
+            routes['changes'].extend(second['changes'])
+            routes['proposed'] += second['proposed']
     if field.get('frame_pads'):
         from .tilted_native import align, extend
         fresh = {t.m_Uuid.AsString() for t in board.GetTracks()} - state['tracks'].keys()
@@ -260,9 +521,42 @@ def refine(board, field, *, owned, protected, deadline):
         continued, transitions = extend(board, field, owned | fresh, protected, removed,
                                         roles, deadline-3, deferred)
         removed.intersection_update(state['tracks'])
+    rgb, shared, trunk = [], None, None
+    if not field.get('frame_pads') and deadline-time.monotonic() > 8:
+        from .cross_bank_native import extend as merge_bank
+        from .rgb_templates import connect
+        from .route_cohesion import RouteIndex
+
+        # Only released, generated paths may move. Re-read ownership after
+        # previous passes, since their intermediate objects have new IDs.
+        original = state['tracks'].keys()
+        live = snapshot(board)['tracks']
+        eligible = (owned | (live.keys()-original)) - protected - field['prerequisite_tracks'].keys()
+        bindings = {**field['roles'], **roles}
+        rgb = connect(board, live, eligible-bindings.keys(), deferred, deadline-6)
+        if rgb:
+            changed = {move['net'] for move in rgb}
+            removed.update(u for u,t in live.items() if u in original and t['net'] in changed)
+        from .trunk_native import join
+        planned = join(board, bindings, eligible, deferred, min(deadline-8,time.monotonic()+16), cfg or {})
+        mixed = planned or merge_bank(board, bindings, eligible, deferred, min(deadline-4,time.monotonic()+6))
+        if mixed:
+            info, skip, added = mixed
+            if planned:
+                trunk = info
+            else:
+                shared = info
+            removed.update(original & skip)
+            for u in skip:
+                roles.pop(u, None)
+            roles.update(added)
+        if routes is not None and (rgb or mixed):
+            live = snapshot(board)['tracks']
+            routes['after'] = RouteIndex(live).summary(live)
     if removed:
         board.BuildConnectivity()
         if board.Zones() and not p.ZONE_FILLER(board).Fill(board.Zones()):
             raise ValueError('Corner cleanup plane refill failed')
     return dict(candidates=len(work), rewrites=rewrites, bundles=bundles, contacts=contacts, tilted=tilted,
-                continued=continued, row_transitions=transitions), removed, roles
+                continued=continued, row_transitions=transitions, carries=carries,
+                whole_routes=routes, rgb_templates=rgb, shared_diagonal=shared, mixed_trunk=trunk), removed, roles

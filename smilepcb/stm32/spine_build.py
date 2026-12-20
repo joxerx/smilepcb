@@ -1,0 +1,69 @@
+"""Fresh build using the pin-bank planner and the standard qualification tools."""
+import csv
+import json
+from pathlib import Path
+from time import perf_counter
+
+from ..keyboard_build import export_netlist, write_schematic
+from ..keyboard_firmware import compile_qmk, digest, write_qmk
+from ..keyboard_libraries import create_libraries
+from ..keyboard_process import project_settings
+from ..keyboard_routing.generated_provenance import record_creation
+from ..lab_tools import rule_checks, worker
+from ..routing_checks import require_clean_rules
+from ..keyboard_routing.spine_plan import SpineUnavailable
+from .spine_cells import compose
+
+
+def build(layout, out, input_hashes, tools, args):
+    started = perf_counter()
+    cfg = compose(layout)
+    project = out/'finished'/'project'
+    project.mkdir(parents=True)
+    name = 'keyboard'
+    board = project/'keyboard.kicad_pcb'
+    for filename in input_hashes:
+        (project/filename).write_bytes((out/'inputs'/filename).read_bytes())
+    write_schematic(project, cfg, create_libraries(project))
+    (project/'keyboard.kicad_pro').write_text(json.dumps(project_settings(args.process_profile)))
+    pins, paths, fields = export_netlist(project, out/'netlist.xml', name)
+    for part in cfg['parts']:
+        ref = part['ref']
+        if not ref.startswith('#'):
+            part['nets'] = {pin: net for (label,pin),net in pins.items() if label == ref}
+    (project/'.smilepcb-keyboard.json').write_text(json.dumps(cfg, indent=2)+'\n')
+    with (project/'BOM.csv').open('w', newline='') as stream:
+        writer = csv.writer(stream)
+        writer.writerow(['Reference','Value','Footprint'])
+        writer.writerows((p['ref'],p['value'],p['footprint']) for p in cfg['parts']
+                         if not p['ref'].startswith('#'))
+    write_qmk(project,cfg)
+    request = dict(project=str(project), cfg=cfg, fields=fields, paths=paths,
+                   usb_max_length_nm=args.usb_max_length_nm,
+                   budget_s=min(300,args.completion_budget_s))
+    begin_route = perf_counter()
+    routing = worker(Path(__file__).with_name('spine_native.py'),request,out/'routing.log',
+                     timeout_s=request['budget_s']+10)
+    if 'unavailable' in routing:
+        raise SpineUnavailable(routing['unavailable'])
+    end_route = perf_counter()
+    record_creation(board,{},creator='spine-first')
+    rules = rule_checks(project,out/'checks',name,timeout_s=240)
+    try:
+        require_clean_rules(rules)
+    except ValueError as error:
+        erc, drc = rules['erc'], rules['drc']
+        if (not any(erc.values()) and not drc['schematic_parity'] and
+                (drc['unconnected_items'] or drc['severity'])):
+            raise SpineUnavailable(str(error)) from error
+        raise
+    if routing['pad_gaps']:
+        raise SpineUnavailable(f"Unconnected copper: {routing['pad_gaps']}")
+    begin_firmware = perf_counter()
+    compiler = compile_qmk(project,out/'firmware',tools)
+    result = dict(complete=True, project=str(project), method='spine-first', input_sha256=input_hashes,
+                  pcb_sha256=digest(board), routing=routing, rules=rules,
+                  firmware=compiler, elapsed_s=perf_counter()-started,
+                  route_s=end_route-begin_route, checks_s=begin_firmware-end_route)
+    (out/'result.json').write_text(json.dumps(result,indent=2)+'\n')
+    return result

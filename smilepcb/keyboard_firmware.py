@@ -30,7 +30,14 @@ def write_qmk(project, cfg):
     (qmk/'config.h').write_text('#pragma once\n#define WS2812_TRST_US 300\n')
     (qmk/'rules.mk').write_text('SRC += rgb_power.c\n' if cfg['layout']['rgb'] else '')
     if cfg['layout']['rgb']:
-        shutil.copy2(Path(__file__).with_name('data')/'keyboard/rgb_power.c',qmk/'rgb_power.c')
+        source = Path(__file__).with_name('data')/'keyboard/rgb_power.c'
+        if 'spine_plan' in cfg:
+            import re
+            gpio = cfg['layout']['gpio']
+            names = {'B8':gpio['rgb_data'],'B9':gpio['rgb_enable'],'F1':gpio['rgb_output_enable']}
+            (qmk/'rgb_power.c').write_text(re.sub(r'\b(B8|B9|F1)\b',lambda m:names[m[1]], source.read_text()))
+        else:
+            shutil.copy2(source,qmk/'rgb_power.c')
 
 
 def compile_qmk(project, output, tools):

@@ -1,11 +1,11 @@
-"""Cross-check the static replay against the two published 1.4.1 builds."""
+"""Cross-check the static replay against the two published 2.0.0 builds."""
 
 import json
 from pathlib import Path
 
 
 site = Path("demo")
-report = json.loads(Path("docs/qualification/1.4.1.json").read_text())
+report = json.loads(Path("docs/qualification/2.0.0.json").read_text())
 inputs = Path("smilepcb/stm32/inputs")
 boards = {"ansi61", "compact68"}
 assets = {"index.html", "smile.svg", "style.css", "board.js", "replay.js"}

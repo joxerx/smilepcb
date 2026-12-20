@@ -13,47 +13,34 @@ MX hot-swap switches and optional SK6812MINI-E per-key RGB.
 
 [![Explore the routing replay with both copper layers visible](docs/images/routing-replay.png)](https://joxerx.github.io/smilepcb/?play=1)
 
-Step through a KLE layout and four saved PCB states from each 1.4.1 build.
-Switch layers, isolate a trace group or zoom in on the STM32. The animation
-reveals changes between saved states. It runs in your browser without
-installing KiCad or starting a new build.
+**New in 2.0.0** · Add [`--auto-route`](docs/auto-route.md) to let SmilePCB
+pick a router for your layout. On compatible RGB boards, it lays out repeated
+rows and LED connections together and brings columns to the STM32 in parallel
+groups. Rotated layouts and boards without RGB use the general router.
 
-**Try this** · [Zoom in on the Compact68 controller](https://joxerx.github.io/smilepcb/?stage=3&layer=B&view=mcu).
-Toggle **RGB** and **Fanout** to inspect the column traces on the right.
-Both layers use front coordinates. Colors identify signal groups.
-
-The **ordered matrix** profile groups adjacent STM32 column pins into parallel
-lanes. You can route the key field before choosing the controller
-position and reuse connections that clear the final components.
-The [example command](#build-from-kle) enables these options.
-The standard profile remains the default. See the [routing guide](docs/reference-style-routing.md).
-
-[Compare the STM32 bundles side by side](docs/qualification/1.4.1-bundles.png)
+**Try it in the replay** · [Inspect the STM32 on Compact68](https://joxerx.github.io/smilepcb/?board=compact68&stage=2&layer=B&view=mcu).
+Switch between **Rows + RGB** and **Fanout** to see where the column groups enter.
+Both layers use front coordinates. The demo shows the KLE, three intermediate
+states captured by replaying the routing plan, and the final checked board.
+Every final track and via matched in the replay.
 
 ### Two builds from KLE
 
-The [qualification report](docs/qualification/1.4.1.json) records the inputs,
-options and full build times through QMK. Both two-layer projects passed
-independent KiCad checks with zero ERC findings, DRC findings, open connections,
-warnings and schematic mismatches under the
-[documented rule scope](docs/workflows/stm32.md#rule-scope).
+| Layout | 1.4.1 | 2.0.0 | Vias, old → new | Peak RSS, 2.0.0 | Copper |
+| --- | ---: | ---: | ---: | ---: | --- |
+| ANSI61 RGB | 5:14 | **1:22** | 394 → 194 | 1081 MiB | [Layers](docs/qualification/2.0.0-ansi61.png) · [STM32](docs/qualification/2.0.0-ansi61-stm32.png) |
+| Compact68 RGB | 5:10 | **1:33** | 431 → 211 | 1291 MiB | [Layers](docs/qualification/2.0.0-compact68.png) · [STM32](docs/qualification/2.0.0-compact68-stm32.png) |
 
-| Layout | 1.4.0 | 1.4.1 | Peak RSS (1.4.1) | Vias | Grouped length | Copper |
-| --- | ---: | ---: | ---: | ---: | ---: | --- |
-| ANSI61 RGB | 5:30 | **5:14** | 1159 MiB | 394 | 55.3% | [Layers](docs/qualification/1.4.1-ansi61.png) · [STM32](docs/qualification/1.4.1-ansi61-stm32.png) |
-| Compact68 RGB | 5:07 | **5:10** | 1503 MiB | 431 | 53.6% | [Layers](docs/qualification/1.4.1-compact68.png) · [STM32](docs/qualification/1.4.1-compact68-stm32.png) |
+[Compare the STM32 bundles](docs/qualification/2.0.0-bundles.png) · [2.0.0 build data](docs/qualification/2.0.0.json) · [1.4.1 build data](docs/qualification/1.4.1.json)
 
-Both builds reproduced the 1.4.0 footprint positions, tracks, vias and QMK
-binaries. Each time covers one full run. The 1.4.1 builds ran sequentially,
-while the 1.4.0 builds shared a machine with other jobs. The times are
-observations under different loads.
-The process-tree RSS samples can miss peaks shorter than one second.
-Time limits may change which placement finishes first.
+Each time covers one full run through QMK. The KLE and config files match.
+The circuit, GPIO assignment, routing options and machine load can differ.
+The 2.0.0 runs used the default 20 mm USB limit. The earlier runs disabled
+that limit. Sampled process RSS can miss short peaks.
 
-Grouped length counts matrix traces within 30 mm of their STM32 pads along
-the copper that run together in groups of at least three. It covers both
-layers and all four sides. The report lists pitch and overlap thresholds.
-Hardware operation has not been verified.
+Both two-layer builds passed independent KiCad checks on saved copies
+with zero ERC or DRC findings, opens or schematic mismatches under the
+[documented rules](docs/workflows/stm32.md#rule-scope). Hardware is untested.
 
 ## Install
 
@@ -75,9 +62,9 @@ Follow the [STM32 setup guide](docs/workflows/stm32.md).
 
 Export a complete KLE JSON array from KLE or KLE-ng. SmilePCB accepts
 rectangular MX keys in the [supported sizes](docs/workflows/stm32.md#inputs-and-run).
-**New in 1.4.1** · Matrix and RGB traces can follow the angle of a
+Matrix and RGB traces can follow the angle of a
 [rotated KLE cluster](docs/workflows/stm32.md#rotated-clusters). The router
-reads the angle from the layout. No new flags are required.
+reads the angle from the layout.
 The build still needs explicit tool paths, the pinned public donor directory
 and a new output directory.
 
@@ -92,28 +79,19 @@ smilepcb infer-config --kle ./layout.kle.json --rgb --output ./keyboard.json
 Check any keys reported as `KC_NO`. They are disabled until you assign a code.
 Pass the edited file with `--config`, or replace `--config ./keyboard.json`
 with `--rgb` in the command below to use the inferred keymap directly.
-Version 1.1.0 requires the explicit file.
-
-Run the ordered profile used for qualification with the following options.
+Use the automatic profile from the 2.0.0 examples.
 
 ```sh
-smilepcb build --kle ./layout.kle.json --config ./keyboard.json \
+smilepcb build --auto-route --kle ./layout.kle.json --config ./keyboard.json \
   --tools ./tools.json --controller-source ./sources/le-chiffre \
-  --output ./build/keyboard \
-  --matrix-style ordered --coherent-via-banks \
-  --unified-controller-plan --component-corridors \
-  --placement-attempts 4 --placement-budget-s 600 \
-  --completion-budget-s 600 --routing-quality legacy \
-  --process-profile fr4-2l-1oz-0p5-0p2 --usb-max-length-mm none \
-  --field-first --retain-field --search-lookahead --trial-fill --fast-finish
+  --output ./build/keyboard
 ```
 
-`none` disables only the geometric USB length cap. It preserves clearance,
-connectivity, pair-skew and the current single-layer/no-via USB checks. Impedance and signal integrity require separate review. The ordinary default remains 20 mm.
-The 600-second budgets apply to individual stages. For the routing method
-above use the entire command, including `--routing-quality legacy`. This cost
-setting is independent of the ordered geometry. Standard mode uses
-`--matrix-style standard` and keeps the existing defaults.
+**Check the BOM before ordering.** The new engine uses its own STM32 circuit,
+0402 passives and SOD-323 diodes. Keep the board, BOM and firmware from one
+successful run together. To keep the general router, leave out `--auto-route`.
+The [previous ordered profile](docs/workflows/stm32.md#general-router)
+is still available.
 
 The package includes ANSI61, Compact68 and ST40-derived inputs. Follow
 [the input example](docs/workflows/stm32.md#inputs-and-run) to copy the files.
@@ -124,23 +102,21 @@ remain outside this qualification.
 
 ## Outputs and acceptance
 
-A successful build retains a KiCad PCB and schematics, BOM, QMK sources and a
-clean firmware build, plus native and independent verification receipts under
-`finished/`. All generated files and scratch data stay below the chosen output.
-Choose a new output directory. The controller source is read-only and checksum-pinned.
-Look for `bank_reflow.accepted` and `corner_cleanup.accepted` in
-`result.json` to see which optional passes were applied. A rejected candidate keeps the checked original
-board and records a reason.
+Use a fresh output directory and keep the pinned controller source read-only.
+Check for a successful exit and `complete: true` in `result.json`.
+The project, schematics, BOM and QMK sources are in `finished/project/`.
+For automatic builds, `selection.json` explains which engine ran.
 
-Acceptance requires the complete matrix, ERC/DRC and schematic parity,
-independent saved-board pad connectivity, matching GPIO/key/LED positions and
-clean QMK. DRC zero refers to the documented
-[five-category rule profile](docs/workflows/stm32.md#rule-scope).
-Failed builds retain diagnostics and do not produce an accepted result.
+- `spine-first` writes compiled firmware in `firmware/` and KiCad reports in `checks/`.
+- `general` writes compiled firmware in `finished/firmware/`.
+- Files in `rejected-spine/` are diagnostic only. Never use them for fabrication.
+
+Review the keymap, parts, USB, power and physical fit before ordering or flashing.
+See [automatic routing](docs/auto-route.md) for fallback and failure handling.
 
 ## CLI, MCP and development
 
-`smilepcb-mcp` exposes the same generator through serialized local jobs, with
+`smilepcb-mcp` exposes the general router through serialized local jobs, with
 explicit workspace boundaries and cancellation cleanup. Existing inspect,
 preview and encoder operations retain their bounded synthetic profiles.
 See [CLI/MCP usage](docs/workflows/cli-mcp.md).

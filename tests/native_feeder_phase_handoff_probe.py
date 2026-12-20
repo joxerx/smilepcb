@@ -27,7 +27,20 @@ with generation_profile('dsn-safe-v1'),using_quality_profile('turns'):
         deadline=time.monotonic()+40;stop=deadline-2;planning=[False];calls=[];expired=[];native_join=[]
         def plan(*args,**kwargs):
             planning[0]=True
-            try:return real_plan(*args,**kwargs)
+            try:
+                # The relaxed search may now finish the target immediately.
+                # Preserve the real displaced copper but withdraw its temporary
+                # path so that the test actually exercises the fine handoff.
+                result=real_plan(*args,**kwargs)
+                proposed=set(result.get('added',()))
+                if proposed and result.get('removed'):
+                    for track in list(board.GetTracks()):
+                        if track.m_Uuid.AsString() in proposed:
+                            board.Delete(track)
+                    board.BuildConnectivity()
+                    assert set(initial)<=set(feeder_repair.pending_matrix(board,nets,stop))
+                    result=dict(result,connected=0,added=[])
+                return result
             finally:planning[0]=False
         def route(candidate,router,requested,**kwargs):
             if planning[0]:return real_route(candidate,router,requested,**kwargs)

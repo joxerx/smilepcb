@@ -91,10 +91,8 @@ def check_controller_envelope(board,cfg,origin):
             for i in range(4)]
 
 
-def create(request):
-    project = Path(request['board']).parent
-    cfg = json.loads((project/'.smilepcb-keyboard.json').read_text())
-    origin = controller_origin(cfg)
+def populate_board(project,cfg,origin,request):
+    """Populate footprints and real schematic bindings before routing."""
     board = p.BOARD()
     nets = {}
     for component in cfg['parts']:
@@ -126,6 +124,14 @@ def create(request):
         for name,value in request.get('fields',{}).get(ref,{}).items():
             fp.SetField(name,value); fp.GetField(name).SetVisible(False)
         fp.Reference().SetVisible(False); fp.Value().SetVisible(False)
+    return board
+
+
+def create(request):
+    project = Path(request['board']).parent
+    cfg = json.loads((project/'.smilepcb-keyboard.json').read_text())
+    origin = controller_origin(cfg)
+    board = populate_board(project,cfg,origin,request)
     controller_envelope=check_controller_envelope(board,cfg,origin)
     corners = cfg['outline']
     for a,b in zip(corners,corners[1:]+corners[:1]):

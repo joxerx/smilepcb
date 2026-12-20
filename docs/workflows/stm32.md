@@ -2,7 +2,7 @@
 
 Use `smilepcb build` or the local MCP tool `generate_keyboard`. The
 [ordered routing guide](../reference-style-routing.md) explains the matrix
-and controller geometry. The [1.0.0 report](../qualification/1.0.0.json)
+and controller geometry. The [2.0.0 report](../qualification/2.0.0.json)
 covers the ANSI61 and Compact68 RGB fixtures.
 
 ## External tools
@@ -117,6 +117,34 @@ source = files('smilepcb.stm32') / 'inputs' / 'ansi61'
 for name in ('layout.kle.json', 'keyboard.json'):
     Path(name).write_bytes((source / name).read_bytes())
 PY
+smilepcb build --auto-route --kle layout.kle.json --config keyboard.json \
+  --tools tools.json --controller-source sources/le-chiffre --output build/keyboard
+```
+
+Use `compact68` or `st40-grid48` when copying the other examples. Keep the ST40
+[SOURCES notice](../../smilepcb/stm32/inputs/st40-grid48/SOURCES.md) with redistributed
+fixture inputs. ST40 selects 48 individual 1u positions, omits the optional
+overlapping 2u position and disables RGB. The generated board uses SmilePCB
+hardware. Both RGB examples used `--auto-route` and the default 20 mm USB limit.
+
+### Automatic routing in 2.0.0
+
+The CLI can try an integrated STM32 circuit on regular RGB layouts.
+It routes the rows, LEDs and their supply rails together, groups the
+column fanout, connects USB, then finishes controller support and ground.
+The [selection guide](../auto-route.md) covers fallback to the general router.
+
+Read `selection.json` and require `complete: true` in `result.json` after a
+successful exit. The `spine-first` engine writes the PCB, BOM and QMK sources
+under `finished/project/`, compiled firmware under `firmware/` and KiCad reports
+under `checks/`. The `general` engine uses the output paths below. Keep all
+manufacturing files and firmware from the same run.
+
+### General router
+
+Use this explicit 1.4.1 profile to reproduce the earlier routing options.
+
+```sh
 smilepcb build --kle layout.kle.json --config keyboard.json --tools tools.json \
   --controller-source sources/le-chiffre --output build/keyboard \
   --matrix-style ordered --coherent-via-banks \
@@ -127,13 +155,8 @@ smilepcb build --kle layout.kle.json --config keyboard.json --tools tools.json \
   --field-first --retain-field --search-lookahead --trial-fill --fast-finish
 ```
 
-Use `compact68` or `st40-grid48` when copying the other examples. Keep the ST40
-[SOURCES notice](../../smilepcb/stm32/inputs/st40-grid48/SOURCES.md) with redistributed
-fixture inputs. ST40 selects 48 individual 1u positions, omits the optional
-overlapping 2u position and disables RGB. The generated board uses SmilePCB
-hardware. The example command above reproduces the RGB profile on ANSI61
-and Compact68. The USB length cap is disabled for this profile. Omit
-`--usb-max-length-mm none` for the default 20 mm limit.
+This command disables the USB length cap. Omit `--usb-max-length-mm none`
+to keep the 20 mm default. Both modes check pair geometry and skew.
 
 ### Rotated clusters
 
@@ -173,7 +196,7 @@ controller before routing the key field.
 
 ### Faster ordered builds in 1.3.0
 
-The example command enables five CLI options. Omit all five to use the
+The explicit 1.4.1 command enables five CLI options. Omit all five to use the
 previous command. The first three require ordered routing, component
 corridors and a unified controller plan.
 
@@ -214,9 +237,9 @@ different process profile. The default routing cost is `turns`. Selecting
 
 ## Routing and acceptance
 
-The coordinator normalizes the pinned controller, chooses an orientation,
+The general router normalizes the pinned controller, chooses an orientation,
 assigns GPIOs, checks USB and builds the matrix before adding RGB and power.
-The example allows four placement attempts with a 600-second placement
+The explicit 1.4.1 example allows four placement attempts with a 600-second placement
 budget each. Standard defaults allow eight attempts at 220 seconds each.
 A failed attempt can reject a pose when a controller pin has no exit.
 
