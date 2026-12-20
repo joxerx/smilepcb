@@ -7,7 +7,7 @@ on:
       - 'demo/**'
       - '.github/workflows/pages.yml'
       - '.github/check_replay.py'
-      - 'docs/qualification/2.0.0.json'
+      - 'docs/qualification/2.1.0.json'
   workflow_dispatch:
 
 permissions:

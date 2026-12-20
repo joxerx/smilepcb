@@ -4,14 +4,14 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
-  <title>SmilePCB 2.0.0 · Interactive keyboard routing replay</title>
-  <meta name="description" content="Explore two real RGB keyboard builds, from a KLE layout to a routed two-layer PCB and compiled QMK firmware. Inspect traces, vias and STM32 fanout.">
+  <title>SmilePCB 2.1.0 · Interactive keyboard routing replay</title>
+  <meta name="description" content="Explore three real RGB keyboard builds, from a KLE layout to a routed two-layer PCB and compiled QMK firmware. Inspect traces, vias and STM32 fanout.">
   <meta property="og:title" content="SmilePCB · From keyboard layout to routed PCB">
-  <meta property="og:description" content="Step through two real builds. Inspect the matrix, RGB paths and STM32 fanout on both copper layers.">
+  <meta property="og:description" content="Step through three real builds. Inspect the matrix, RGB paths and STM32 fanout on both copper layers.">
   <meta property="og:image" content="https://raw.githubusercontent.com/joxerx/smilepcb/main/docs/images/routing-replay.png">
   <link rel="icon" href="smile.svg">
-  <link rel="stylesheet" href="style.css">
-  <script type="module" src="replay.js"></script>
+  <link rel="stylesheet" href="style.css?v=2.1.0">
+  <script type="module" src="replay.js?v=2.1.0"></script>
 </head>
 <body>
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
@@ -43,6 +43,7 @@
       <div class="seg" role="group" aria-label="Keyboard">
         <button data-board="ansi61">ANSI61</button>
         <button data-board="compact68">Compact68</button>
+        <button data-board="st40" title="ST40 grid, 48 keys">ST40</button>
       </div>
       <div class="seg" role="group" aria-label="Copper layer">
         <button data-face="both"><svg><use href="#layers"/></svg>Both<span class="wide"> layers</span></button>
@@ -82,10 +83,10 @@
   </section>
 </main>
 <footer>
-  <a href="https://github.com/joxerx/smilepcb/releases/tag/v2.0.0" target="_blank" rel="noopener">v2.0.0</a>
+  <a href="https://github.com/joxerx/smilepcb/releases/tag/v2.1.0" target="_blank" rel="noopener">v2.1.0</a>
   <span id="duration"><svg><use href="#time"/></svg><span></span><span class="extra">build</span></span>
   <div class="checks" aria-label="Final results"><span>ERC 0</span><span>DRC 0</span><span>QMK built</span></div>
-  <a href="https://github.com/joxerx/smilepcb/blob/v2.0.0/docs/qualification/2.0.0.json" target="_blank" rel="noopener"><span><span class="extra">Build </span>Report</span> <svg><use href="#arrow"/></svg></a>
+  <a href="https://github.com/joxerx/smilepcb/blob/v2.1.0/docs/qualification/2.1.0.json" target="_blank" rel="noopener"><span><span class="extra">Build </span>Report</span> <svg><use href="#arrow"/></svg></a>
 </footer>
 <dialog id="guide" aria-labelledby="guide-title">
   <form method="dialog"><button aria-label="Close"><svg><use href="#close"/></svg></button></form>
@@ -96,10 +97,13 @@
   <p>Both layers face the same way, as seen from the front. Colors group traces by function. Use F.Cu or B.Cu to isolate a copper layer. Copper fills are hidden and thin traces enlarged at low zoom. Click a color to isolate it, then click again to restore all nets.</p>
   <h3>Inspect the copper</h3>
   <p>Drag to pan. Pinch or scroll to zoom. Use <kbd>M</kbd> for the controller, <kbd>0</kbd> to fit, <kbd>←</kbd> <kbd>→</kbd> to step and <kbd>Space</kbd> to play or pause.</p>
+  <h3>ST40 grid</h3>
+  <p>This build uses 48 individual switches with hot-swap sockets and per-key RGB. The controller and the cable connector fit between sockets in adjacent rows. Select ST40, B.Cu and STM32 to see both.</p>
+  <p>Layout adapted from <a href="https://github.com/coarse/st40/tree/85a298d5c642bd3f0558771611119981649b09ad" target="_blank" rel="noopener">ST40 by Michael Pio (Miyo)</a> under <a href="https://creativecommons.org/licenses/by-sa/4.0/" target="_blank" rel="noopener">CC BY-SA 4.0</a>. The example uses its own outline, key legends and electronics. <a href="https://github.com/joxerx/smilepcb/blob/v2.1.0/smilepcb/stm32/inputs/st40-grid48/SOURCES.md" target="_blank" rel="noopener">Layout credits</a></p>
   <h3>What was verified</h3>
-  <p>Times and checks refer to the full runs. Both finished boards passed the <a href="https://github.com/joxerx/smilepcb/blob/v2.0.0/docs/workflows/stm32.md#rule-scope" target="_blank" rel="noopener">project checks</a> in KiCad 10.0.7 with zero opens. The USB length limit was 20 mm. Hardware operation is untested.</p>
-  <p><a href="https://github.com/joxerx/smilepcb#build-from-kle" target="_blank" rel="noopener">Build your own</a> · <a href="https://github.com/joxerx/smilepcb/blob/v2.0.0/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">Sources and credits</a></p>
+  <p>Times and checks refer to the full runs. All three boards passed the <a href="https://github.com/joxerx/smilepcb/blob/v2.1.0/docs/workflows/stm32.md#rule-scope" target="_blank" rel="noopener">project checks</a> in KiCad 10.0.7 with zero opens. The USB length limit was 20 mm. Hardware operation is untested.</p>
+  <p><a href="https://github.com/joxerx/smilepcb#build-from-kle" target="_blank" rel="noopener">Build your own</a> · <a href="https://github.com/joxerx/smilepcb/blob/v2.1.0/THIRD_PARTY_NOTICES.md" target="_blank" rel="noopener">Sources and credits</a></p>
 </dialog>
-<noscript>Enable JavaScript to play the demo or <a href="https://github.com/joxerx/smilepcb#two-builds-from-kle">view the static diagrams</a>.</noscript>
+<noscript>Enable JavaScript to play the demo or <a href="https://github.com/joxerx/smilepcb#three-rgb-builds-from-kle">view the static diagrams</a>.</noscript>
 </body>
 </html>

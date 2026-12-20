@@ -4,7 +4,7 @@ const $ = selector => document.querySelector(selector);
 const all = selector => [...document.querySelectorAll(selector)];
 const canvas = $('#board');
 const reduce = matchMedia('(prefers-reduced-motion: reduce)');
-const names = { compact68: 'Compact68', ansi61: 'ANSI61' };
+const names = { compact68: 'Compact68', ansi61: 'ANSI61', st40: 'ST40' };
 const stages = [
   ['Layout', 'The KLE layout defines the key positions. The config supplies keycodes and enables per-key RGB.'],
   ['Rows + RGB', 'Each row gets a matrix trace, an LED chain and a power rail. Zoom in to see the repeated connections.'],
@@ -59,8 +59,11 @@ function setView(focus) {
   state.zoom = 1;
   state.center = baseCenter();
   if (focus) {
-    state.center = [data.mcu[0], data.mcu[1] - 140];
-    state.zoom = Math.min(canvas.clientWidth / 6400, canvas.clientHeight / 2200) / fit(canvas, data);
+    // Keep the USB connector visible even when it occupies the next row.
+    const bottom = Math.max(data.mcu[1] + 960, data.connector[1] + 410);
+    const top = data.mcu[1] - 1240;
+    state.center = [data.mcu[0], (top + bottom) / 2];
+    state.zoom = Math.min(canvas.clientWidth / 6400, canvas.clientHeight / (bottom - top)) / fit(canvas, data);
   }
 }
 
@@ -83,7 +86,10 @@ function annotate() {
   }
   const time = Math.round(data.elapsed);
   $('#duration span').textContent = Math.floor(time / 60) + 'm ' + String(time % 60).padStart(2, '0') + 's';
-  $('#caption').textContent = stages[stage][1];
+  const inset = board === 'st40' && stage === 2;
+  $('#caption').textContent = inset
+    ? 'Column bundles meet the STM32 between sockets. The USB pair runs down to the cable connector.'
+    : stages[stage][1];
   const saved = data.snapshots[stage - 1];
   const [first, second] = all('#counts span');
   first.textContent = saved ? saved.segments.toLocaleString('en-US') + ' segments' : data.keys.length + ' keys';
@@ -204,7 +210,7 @@ async function selectBoard(name) {
   $('#loading').textContent = 'Loading ' + names[name] + '…';
   try {
     if (!cache.has(name)) {
-      const res = await fetch('./data/' + name + '.json');
+      const res = await fetch('./data/' + name + '.json?v=2.1.0');
       if (!res.ok) throw new Error('HTTP ' + res.status);
       cache.set(name, prepare(await res.json()));
     }

@@ -9,7 +9,7 @@ SmilePCB automates placement, GPIO assignment, two-layer routing and native
 checks for STM32F072CBT6 keyboards with a USB-C daughterboard connection,
 MX hot-swap switches and optional SK6812MINI-E per-key RGB.
 
-**[Play the interactive demo](https://joxerx.github.io/smilepcb/?play=1)** · [ANSI61 RGB](https://joxerx.github.io/smilepcb/?board=ansi61&play=1) · [Compact68 RGB](https://joxerx.github.io/smilepcb/?board=compact68&play=1)
+**[Play the interactive demo](https://joxerx.github.io/smilepcb/?play=1)** · [ANSI61 RGB](https://joxerx.github.io/smilepcb/?board=ansi61&play=1) · [Compact68 RGB](https://joxerx.github.io/smilepcb/?board=compact68&play=1) · [ST40 grid RGB](https://joxerx.github.io/smilepcb/?board=st40&play=1)
 
 [![Explore the routing replay with both copper layers visible](docs/images/routing-replay.png)](https://joxerx.github.io/smilepcb/?play=1)
 
@@ -23,7 +23,7 @@ pick a router for your layout. On compatible RGB boards, it lays out repeated
 rows and LED connections together and brings columns to the STM32 in parallel
 groups. Rotated layouts and boards without RGB use the general router.
 
-**Try the 2.0.0 replay** · [Inspect the STM32 on Compact68](https://joxerx.github.io/smilepcb/?board=compact68&stage=2&layer=B&view=mcu).
+**Try the 2.1.0 replay** · [Inspect the STM32 between the ST40 sockets](https://joxerx.github.io/smilepcb/?board=st40&stage=2&layer=B&view=mcu).
 Switch between **Rows + RGB** and **Fanout** to see where the column groups enter.
 Both layers use front coordinates. The demo shows the KLE, three intermediate
 states captured by replaying the routing plan, and the final checked board.

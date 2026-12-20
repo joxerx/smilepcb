@@ -1,13 +1,14 @@
-"""Cross-check the static replay against the two published 2.0.0 builds."""
+"""Cross-check the static replay against the three published 2.1.0 builds."""
 
+import hashlib
 import json
 from pathlib import Path
 
 
 site = Path("demo")
-report = json.loads(Path("docs/qualification/2.0.0.json").read_text())
+report = json.loads(Path("docs/qualification/2.1.0.json").read_text())
 inputs = Path("smilepcb/stm32/inputs")
-boards = {"ansi61", "compact68"}
+boards = {"ansi61": "ansi61", "compact68": "compact68", "st40": "st40-grid48"}
 assets = {"index.html", "smile.svg", "style.css", "board.js", "replay.js"}
 assets.update(f"data/{name}.json" for name in boards)
 assert not any(item.is_symlink() for item in site.rglob("*"))
@@ -27,15 +28,25 @@ def layout(name):
             width = 1
 
 
-for name in boards:
+assert {run["fixture"] for run in report["trials"]} == {f"{fixture}-rgb" for fixture in boards.values()}
+for name, fixture in boards.items():
     data = json.loads((site / "data" / f"{name}.json").read_text())
-    run = next(r for r in report["trials"] if r["fixture"] == f"{name}-rgb")
+    run = next(r for r in report["trials"] if r["fixture"] == f"{fixture}-rgb")
     assert run["clean_qmk_build"] and run["layers"] == 2
     assert not any(run["independent_saved_copy"].values())
     assert data["version"] == report["version"]
     assert data["elapsed"] == run["elapsed_s"]
     assert len(data["keys"]) == run["switches"] == run["leds"]
-    assert data["keys"] == list(layout(name))
+    assert data["keys"] == list(layout(fixture))
+    assert f'data-board="{name}"' in (site / "index.html").read_text()
+    assert len(data["connector"]) == 2
+    for filename, digest in run["inputs_sha256"].items():
+        raw = (inputs / fixture / filename).read_bytes()
+        if filename == "keyboard.json" and not json.loads(raw)["rgb"]:
+            config = json.loads(raw)
+            config["rgb"] = True
+            raw = (json.dumps(config, indent=2) + "\n").encode()
+        assert hashlib.sha256(raw).hexdigest() == digest
     saves = data["snapshots"]
     assert len(saves) == len({s["sha256"] for s in saves}) == 4
     assert saves[-1]["sha256"] == run["board_sha256"]
