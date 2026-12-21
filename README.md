@@ -3,11 +3,18 @@
 [![Code: MIT](https://img.shields.io/badge/code-MIT-blue.svg)](LICENSE)
 [![Release](https://img.shields.io/github/v/release/joxerx/smilepcb?include_prereleases)](https://github.com/joxerx/smilepcb/releases)
 
-**Keyboard layouts → KiCad PCB projects and matching QMK firmware.**
+**[SmilePCB](https://smile.limited/) is an open-source keyboard PCB generator and autorouter.**
 
-SmilePCB automates placement, GPIO assignment, two-layer routing and native
-checks for STM32F072CBT6 keyboards with a USB-C daughterboard connection,
-MX hot-swap switches and optional SK6812MINI-E per-key RGB.
+Start with a Keyboard Layout Editor (KLE) JSON file. SmilePCB places the STM32F072CBT6,
+assigns GPIOs and routes a two-layer MX hot-swap keyboard with a USB-C daughterboard
+connector. Add optional SK6812MINI-E per-key RGB with its power and control circuit.
+
+The local build produces an editable KiCad schematic and PCB, a bill of materials
+(BOM) and matching QMK firmware. On compatible RGB layouts the keyboard-specific
+router plans rows and LEDs together and turns groups of column traces as a bundle.
+See [three builds checked independently in KiCad](#three-rgb-builds-from-kle).
+
+[Check your KLE in the browser](https://smile.limited/#layout) · [Build your first board](https://smile.limited/guides/kle-to-kicad-and-qmk/) · [Compare routing tools](https://smile.limited/compare/)
 
 **[Play the interactive demo](https://joxerx.github.io/smilepcb/?play=1)** · [ANSI61 RGB](https://joxerx.github.io/smilepcb/?board=ansi61&play=1) · [Compact68 RGB](https://joxerx.github.io/smilepcb/?board=compact68&play=1) · [ST40 grid RGB](https://joxerx.github.io/smilepcb/?board=st40&play=1)
 
@@ -19,9 +26,8 @@ The [assembly guide](docs/compact-electrical.md) covers the revised STM32
 supplies and RGB timing capacitor. Review older designs before ordering.
 
 Add [`--auto-route`](docs/auto-route.md) to let SmilePCB
-pick a router for your layout. On compatible RGB boards, it lays out repeated
-rows and LED connections together and brings columns to the STM32 in parallel
-groups. Rotated layouts and boards without RGB use the general router.
+pick a router for your layout. [Rotated layouts](https://smile.limited/boards/ergonomic/)
+and boards without RGB use the general router.
 
 **Try the 2.1.0 replay** · [Inspect the STM32 between the ST40 sockets](https://joxerx.github.io/smilepcb/?board=st40&stage=2&layer=B&view=mcu).
 Switch between **Rows + RGB** and **Fanout** to see where the column groups enter.
@@ -33,9 +39,9 @@ Every final track and via matched in the replay.
 
 | Layout | 2.0.0 | 2.1.0 | Vias in 2.1.0 | Longest straight triple | Copper |
 | --- | ---: | ---: | ---: | ---: | --- |
-| ANSI61 | 1:22 | 1:23 | 194 | 63.54 mm | [Layers](docs/qualification/2.1.0-ansi61.png) |
-| Compact68 | 1:33 | 1:43 | 211 | 63.63 mm | [Layers](docs/qualification/2.1.0-compact68.png) |
-| ST40 grid 4x12 | No placement | 1:10 | 152 | 64.20 mm | [Layers](docs/qualification/2.1.0-st40.png) |
+| [ANSI61](https://smile.limited/boards/ansi61/) | 1:22 | 1:23 | 194 | 63.54 mm | [Layers](docs/qualification/2.1.0-ansi61.png) |
+| [Compact68](https://smile.limited/boards/compact68/) | 1:33 | 1:43 | 211 | 63.63 mm | [Layers](docs/qualification/2.1.0-compact68.png) |
+| [ST40 grid 4x12](https://smile.limited/boards/st40/) | No placement | 1:10 | 152 | 64.20 mm | [Layers](docs/qualification/2.1.0-st40.png) |
 
 [STM32 close-ups](docs/qualification/2.1.0-bundles.png) · [2.1.0 build data](docs/qualification/2.1.0.json) · [2.0.0 build data](docs/qualification/2.0.0.json)
 
