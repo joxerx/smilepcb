@@ -145,6 +145,20 @@ the checkout. Native checks require separately selected KiCad/QMK tools.
 - [Contributing and issue/PR guidance](CONTRIBUTING.md)
 - [Changelog](CHANGELOG.md), [security policy](SECURITY.md)
 
+## Acknowledgements
+
+Special thanks to [ai03](https://ai03.com/),
+[Noah Kiser](https://www.youtube.com/channel/UC45VUrCGJStbkWobT0FMTVA)
+and the [Keyboard Atelier community](https://discord.gg/b7vwhHS)
+for sharing their knowledge, inspiration and feedback.
+
+Some great open-source PCBs worth checking out include
+[Apollo87H](https://github.com/AcheronProject/Apollo87H),
+[ice60v2](https://github.com/chillKB/ice60v2) and
+[KeebsPCB](https://github.com/AcheronProject/KeebsPCB).
+
+## License
+
 Original code is MIT. Bundled CAD and layout-derived inputs retain their own
 licenses; generated CAD is not automatically MIT. See
 [third-party notices](THIRD_PARTY_NOTICES.md).
