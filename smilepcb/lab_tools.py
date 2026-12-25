@@ -70,7 +70,7 @@ def scoped_footprint_table(project, board):
     return s.sx.dumps(table)+'\n'
 
 
-def rule_checks(project, destination, name=NAME, *, timeout_s=90, deadline=None):
+def rule_checks(project, destination, name=NAME, *, timeout_s=90, deadline=None, refill=False):
     if type(timeout_s) not in (int,float) or not 0 < timeout_s <= 240:
         raise ValueError('Native check budget must be positive and at most 240 seconds')
     def remaining():
@@ -89,7 +89,10 @@ def rule_checks(project, destination, name=NAME, *, timeout_s=90, deadline=None)
     for domain, kind, suffix in (("sch", "erc", "kicad_sch"), ("pcb", "drc", "kicad_pcb")):
         target = destination / (kind + ".json")
         args = [KICAD_CLI, domain, kind, "--format", "json", "--severity-all", "--exit-code-violations", "-o", str(target)]
-        if kind == "drc": args.append("--schematic-parity")
+        if kind == "drc":
+            args.append("--schematic-parity")
+            if refill:
+                args.extend(["--refill-zones", "--all-track-errors"])
         try:
             result = subprocess.run([*args, str(project / (name + "." + suffix))], capture_output=True, text=True, env=env, timeout=remaining())
         except subprocess.TimeoutExpired as error:

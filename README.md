@@ -5,7 +5,7 @@
 
 **[SmilePCB](https://smile.limited/) is an open-source keyboard PCB generator and autorouter.**
 
-Start with a Keyboard Layout Editor (KLE) JSON file. SmilePCB places the STM32F072CBT6,
+Start with a Keyboard Layout Editor (KLE) JSON file. By default SmilePCB places the STM32F072CBT6,
 assigns GPIOs and routes a two-layer MX hot-swap keyboard with a USB-C daughterboard
 connector. Add optional SK6812MINI-E per-key RGB with its power and control circuit.
 
@@ -20,7 +20,13 @@ See [three builds checked independently in KiCad](#three-rgb-builds-from-kle).
 
 [![Explore the routing replay with both copper layers visible](docs/images/routing-replay.png)](https://joxerx.github.io/smilepcb/?play=1)
 
-**New in 2.1.0** · On dense RGB grids the controller and connector can fit
+**New in 2.2.0** · [Build a SparkFun Pro Micro RP2040 keyboard](docs/workflows/promicro.md)
+with castellated pads and the module's own USB-C port. The experimental
+`smilepcb promicro` command supports two switch banks with room at the top
+for the module. Choose per-key RGB with a decoder, or direct GPIO scanning
+on compatible angled layouts without RGB.
+
+**In 2.1.0** · On dense RGB grids the controller and connector can fit
 between sockets inside the KLE outline. This path requires a C++17 compiler.
 The [assembly guide](docs/compact-electrical.md) covers the revised STM32
 supplies and RGB timing capacitor. Review older designs before ordering.

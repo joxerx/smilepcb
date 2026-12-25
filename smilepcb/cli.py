@@ -59,7 +59,11 @@ def main():
     build.add_argument('--placement-attempts',type=int,default=8)
     build.add_argument('--placement-budget-s',type=int,default=220,help='Staged placement seconds per attempt (220..1200)')
     build.add_argument('--usb-max-length-mm',type=parse_usb_max_length_mm,default=...,dest='usb_max_length_nm',help='Absolute USB geometry cap in mm (default 20); none removes only this cap, not DRC/skew checks')
+    from .promicro import __main__ as promicro
+    promicro.arguments(commands.add_parser('promicro',help='Experimental SparkFun Pro Micro RP2040 carrier'))
     args = parser.parse_args()
+    if args.command == 'promicro':
+        return promicro.run(parser,args)
     if args.command == 'infer-config':
         try:
             from .stm32.generate import layout_inputs

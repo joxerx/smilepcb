@@ -2,6 +2,18 @@
 
 Changes are recorded here and on the GitHub Releases page.
 
+## 2.2.0 (2026-12-25)
+
+- Add the experimental [SparkFun Pro Micro RP2040 workflow](docs/workflows/promicro.md).
+  The new `smilepcb promicro` command builds a two-layer KiCad project, BOM
+  and QMK UF2. The existing `smilepcb build` command still targets STM32.
+- Route angled switch banks with local row and LED runs and shared column
+  lanes. Support switched per-key RGB using a 74HC138 matrix decoder.
+- Allow direct scanning on angled banks without RGB when the rows and
+  columns fit the module's 18 edge GPIOs.
+- Refill zones and check saved boards against their schematics before
+  compiling firmware. Physical fit, power and USB operation remain untested.
+
 ## 2.1.0 (2026-12-21)
 
 - Fit the STM32 and USB daughterboard connector between switch sockets on

@@ -30,13 +30,7 @@ def design(layout, *, controller_origin_mm=None, spines=False):
              'hardware_qualified': False, 'basis': 'engineering_allocation_not_guaranteed_maximum'}
     parts = []
 
-    def add(ref, symbol, fp, nets, position, value=None, *, side='F.Cu', rotation=0, no_connect=None, region='controller'):
-        index = len(parts)
-        component = part(ref, symbol, fp, nets, position,
-                         (30+(index % 16)*48, 30+(index // 16)*32), value, no_connect=no_connect)
-        component.update(side=side, rotation=rotation, region=region)
-        parts.append(component)
-        return component
+    add = component_adder(parts)
 
     symbol = s.symbol('MCU_ST_STM32F0:STM32F072CBTx')
     pin_names = {str(s.one(p, 'number')[1]): str(s.one(p, 'name')[1])
@@ -84,23 +78,52 @@ def design(layout, *, controller_origin_mm=None, spines=False):
     add('#FLG1','power:PWR_FLAG','',{'1':'+5V'},(0,0))
     add('#FLG2','power:PWR_FLAG','',{'1':'GND'},(0,0))
     if layout['rgb']:
-        add('U_RGB_POWER','Power_Management:TPS22917DBV','Package_TO_SOT_SMD:SOT-23-6',
-            {'1':'+5V','2':'GND','3':'RGB_ENABLE','4':'RGB_CT','5':'RGB_QOD','6':'+5V_RGB'},(29,-2))
-        add('U_RGB','74xGxx:74AHCT1G126','Package_TO_SOT_SMD:SOT-23-5',
-            {'1':'RGB_OUTPUT_ENABLE','2':'RGB_DATA','3':'GND','4':'RGB_BUFFER','5':'+5V'},(29,4),'SN74AHCT1G126DBV')
-        # TPS22917 DBV pin 4 is timed relative to VIN, not the ground plane.
-        add('C_RGB_CT','Device:C','Capacitor_SMD:C_0603_1608Metric',
-            {'1':'RGB_CT','2':'+5V'},(36,-2),'10nF')
-        for ref, net, value, xy in [('C_RGB_IN','+5V','1uF',(23,-5)),
-                                     ('C_RGB_BULK','+5V_RGB','10uF',(42,-2)),
-                                     ('C_RGB_BUF','+5V','100nF',(23,5))]:
-            add(ref,'Device:C','Capacitor_SMD:C_0603_1608Metric',{'1':net,'2':'GND'},xy,value)
-        add('R_RGB_ENABLE','Device:R','Resistor_SMD:R_0603_1608Metric',{'1':'RGB_ENABLE','2':'GND'},(36,3),'100k')
-        add('R_RGB_OE','Device:R','Resistor_SMD:R_0603_1608Metric',{'1':'RGB_OUTPUT_ENABLE','2':'GND'},(23,8),'100k')
-        add('R_RGB_QOD','Device:R','Resistor_SMD:R_0603_1608Metric',{'1':'RGB_QOD','2':'+5V_RGB'},(42,3),'1k')
-        add('R_RGB','Device:R','Resistor_SMD:R_0603_1608Metric',{'1':'RGB_BUFFER','2':'RGB_0'},(36,7),'330')
-        add('R_RGB_INPUT','Device:R','Resistor_SMD:R_0603_1608Metric',{'1':'RGB_DATA','2':'GND'},(23,0),'100k')
-        add('R_RGB_OUTPUT','Device:R','Resistor_SMD:R_0603_1608Metric',{'1':'RGB_0','2':'GND'},(42,7),'100k')
+        add_rgb_control(add)
+    qmk, rgb_routing = add_key_field(layout, add, parts, controller_origin_mm, spines, brightness)
+    return {'schema':1,'profile':layout['profile'],'layout':layout,'parts':parts,'qmk':qmk,'plane_nets':['GND'],
+            'mcu_gpio_pads':gpio_pads,'power':power,'rgb_routing':rgb_routing,'controller_bounds':list(CONTROLLER_BOUNDS),
+            'outline':[[-2,-2],[layout['size_mm'][0]+2,-2],
+                       [layout['size_mm'][0]+2,layout['size_mm'][1]+2],[-2,layout['size_mm'][1]+2]],
+            'daughterboard':{'assembly':'Unified Daughterboard C5-JSH, complete unmodified assembly',
+                'revision':'2b6c52aa2de6f9f60ca99c6250e4bdf01e8f4eea',
+                'url':'https://github.com/Unified-Daughterboard/UDB-C-JSH/tree/2b6c52aa2de6f9f60ca99c6250e4bdf01e8f4eea',
+                'cable':'4-wire 1:1 electrical mapping; 1=5V, 2=D-, 3=D+, 4=GND',
+                'case_usb_position':'top left above Esc; case assembly not qualified'}}
+
+
+def component_adder(parts):
+    def add(ref, symbol, fp, nets, position, value=None, *, side='F.Cu', rotation=0, no_connect=None, region='controller'):
+        index = len(parts)
+        component = part(ref, symbol, fp, nets, position,
+                         (30+(index % 16)*48, 30+(index // 16)*32), value, no_connect=no_connect)
+        component.update(side=side, rotation=rotation, region=region)
+        parts.append(component)
+        return component
+    return add
+
+
+def add_rgb_control(add):
+    add('U_RGB_POWER','Power_Management:TPS22917DBV','Package_TO_SOT_SMD:SOT-23-6',
+        {'1':'+5V','2':'GND','3':'RGB_ENABLE','4':'RGB_CT','5':'RGB_QOD','6':'+5V_RGB'},(29,-2))
+    add('U_RGB','74xGxx:74AHCT1G126','Package_TO_SOT_SMD:SOT-23-5',
+        {'1':'RGB_OUTPUT_ENABLE','2':'RGB_DATA','3':'GND','4':'RGB_BUFFER','5':'+5V'},(29,4),'SN74AHCT1G126DBV')
+    # TPS22917 DBV pin 4 is timed relative to VIN, not the ground plane.
+    add('C_RGB_CT','Device:C','Capacitor_SMD:C_0603_1608Metric',
+        {'1':'RGB_CT','2':'+5V'},(36,-2),'10nF')
+    for ref, net, value, xy in [('C_RGB_IN','+5V','1uF',(23,-5)),
+                                 ('C_RGB_BULK','+5V_RGB','10uF',(42,-2)),
+                                 ('C_RGB_BUF','+5V','100nF',(23,5))]:
+        add(ref,'Device:C','Capacitor_SMD:C_0603_1608Metric',{'1':net,'2':'GND'},xy,value)
+    add('R_RGB_ENABLE','Device:R','Resistor_SMD:R_0603_1608Metric',{'1':'RGB_ENABLE','2':'GND'},(36,3),'100k')
+    add('R_RGB_OE','Device:R','Resistor_SMD:R_0603_1608Metric',{'1':'RGB_OUTPUT_ENABLE','2':'GND'},(23,8),'100k')
+    add('R_RGB_QOD','Device:R','Resistor_SMD:R_0603_1608Metric',{'1':'RGB_QOD','2':'+5V_RGB'},(42,3),'1k')
+    add('R_RGB','Device:R','Resistor_SMD:R_0603_1608Metric',{'1':'RGB_BUFFER','2':'RGB_0'},(36,7),'330')
+    add('R_RGB_INPUT','Device:R','Resistor_SMD:R_0603_1608Metric',{'1':'RGB_DATA','2':'GND'},(23,0),'100k')
+    add('R_RGB_OUTPUT','Device:R','Resistor_SMD:R_0603_1608Metric',{'1':'RGB_0','2':'GND'},(42,7),'100k')
+
+
+def add_key_field(layout, add, parts, controller_origin_mm, spines, brightness):
+    count = len(layout['keys'])
     rgb_routing=None
     if layout['rgb']:
         origin=(controller_origin({'layout':layout,'controller_bounds':CONTROLLER_BOUNDS})
@@ -164,12 +187,4 @@ def design(layout, *, controller_origin_mm=None, spines=False):
                                           'x':round(by_id[i]['center_mm'][0]*224/layout['size_mm'][0]),
                                           'y':round(by_id[i]['center_mm'][1]*64/layout['size_mm'][1]),'flags':4}
                                          for i in layout['rgb_order']]})
-    return {'schema':1,'profile':layout['profile'],'layout':layout,'parts':parts,'qmk':qmk,'plane_nets':['GND'],
-            'mcu_gpio_pads':gpio_pads,'power':power,'rgb_routing':rgb_routing,'controller_bounds':list(CONTROLLER_BOUNDS),
-            'outline':[[-2,-2],[layout['size_mm'][0]+2,-2],
-                       [layout['size_mm'][0]+2,layout['size_mm'][1]+2],[-2,layout['size_mm'][1]+2]],
-            'daughterboard':{'assembly':'Unified Daughterboard C5-JSH, complete unmodified assembly',
-                'revision':'2b6c52aa2de6f9f60ca99c6250e4bdf01e8f4eea',
-                'url':'https://github.com/Unified-Daughterboard/UDB-C-JSH/tree/2b6c52aa2de6f9f60ca99c6250e4bdf01e8f4eea',
-                'cable':'4-wire 1:1 electrical mapping; 1=5V, 2=D-, 3=D+, 4=GND',
-                'case_usb_position':'top left above Esc; case assembly not qualified'}}
+    return qmk, rgb_routing

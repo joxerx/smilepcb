@@ -127,7 +127,7 @@ class Spines:
             if u==v:
                 continue
             dx,dy = abs(u.x-v.x),abs(u.y-v.y)
-            if min(dx,dy,abs(dx-dy))>1:
+            if min(dx,dy,abs(dx-dy))>1 and not self.local_angle(u,v):
                 raise ValueError(f'Non-octilinear segment {net} {a} {z}')
             tr = p.PCB_TRACK(self.pcb)
             tr.SetLayer(face)
@@ -136,6 +136,9 @@ class Spines:
             tr.SetStart(u)
             tr.SetEnd(v)
             self.pcb.Add(tr)
+
+    def local_angle(self,u,v):
+        return False
 
     def via(self,net,pt,size=.5):
         v = p.PCB_VIA(self.pcb)
@@ -304,7 +307,7 @@ class Spines:
                     a,b = (led(i,4),led(j,2)) if s>0 else (led(i,2),led(j,4))
                     self.trace(self.chain[i if s>0 else j],B,.18,*self.cross_rank(a,b,axis,.18))
                     continue
-                if not order and diode(i)[0]<self.x<diode(j)[0]:
+                if not order and not self.spec.get("top_module") and diode(i)[0]<self.x<diode(j)[0]:
                     self.cross_controller(i,j)
                     continue
                 self.trace(row,B,.20,diode(i),diode(j))
@@ -416,6 +419,20 @@ class Spines:
                 lane['y'] = round(origin + i*pitch, 6)
             self.bank_pitch[side] = pitch
 
+    def column_spine(self,c,pads):
+        for a,b in zip(pads,pads[1:]):
+            # Delay diagonal entry until the reverse LED aperture has cleared.
+            if b[1]-a[1] < PITCH/2:
+                self.trace('COL'+str(c),F,.2,a,elbow(a,b),b)
+                continue
+            required = abs(b[0]-a[0])
+            start = a[1]+8.05
+            if b[1]-a[1]-required < 8.05:
+                q = a[0],start
+                self.trace('COL'+str(c),F,.2,a,q,elbow(q,b,True),b)
+            else:
+                self.trace('COL'+str(c),F,.2,a,elbow(a,b),b)
+
     def columns(self):
         stations = {}
         taps_y = {lane["column"]: lane["y"] for lane in self.spec["banks"]} if self.inset else {}
@@ -467,18 +484,7 @@ class Spines:
                     turn = elbow(a, b)
                     delta = max(0, y - turn[1])
                     stations[c] = round(a[0] + math.copysign(delta, b[0] - a[0]), 6)
-            for a,b in zip(pads,pads[1:]):
-                # Delay diagonal entry until the reverse LED aperture has cleared.
-                if b[1]-a[1] < PITCH/2:
-                    self.trace('COL'+str(c),F,.2,a,elbow(a,b),b)
-                    continue
-                required = abs(b[0]-a[0])
-                start = a[1]+8.05
-                if b[1]-a[1]-required < 8.05:
-                    q = a[0],start
-                    self.trace('COL'+str(c),F,.2,a,q,elbow(q,b,True),b)
-                else:
-                    self.trace('COL'+str(c),F,.2,a,elbow(a,b),b)
+            self.column_spine(c,pads)
         if self.inset:
             from smilepcb.stm32.inset import taps
             return taps(self,stations)
@@ -684,7 +690,7 @@ class Spines:
             print('poured',step,file=sys.stderr,flush=True)
             if step==2:break
             router = LocalRouter(self.pcb,deadline=time.monotonic()+15,compact=True,
-                                 track_width_nm=180000,path_policy=InsetReturns() if self.inset else None)
+                                 track_width_nm=180000,path_policy=InsetReturns() if self.inset or self.spec.get("direct_scan") else None)
             router.grid_step = 200000
             count = stitch_zones(self.pcb,router,{'GND'})
             print('bridges',count,file=sys.stderr,flush=True)

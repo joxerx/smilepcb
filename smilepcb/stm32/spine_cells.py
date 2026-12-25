@@ -26,6 +26,20 @@ CORE = {
 }
 
 
+def place_field(ordered, by_ref, place):
+    for k in ordered['keys']:
+        x,y = k['center_mm']
+        i = str(k['id'])
+        if k['size_u'][0]==3:
+            by_ref['STAB'+i]['rotation']=0
+        forward = (ordered['rows']-1-k['matrix'][0])%2 == 0
+        sign = 1 if forward else -1
+        place('D'+i,x+3.26,y+1.34,-90,'B')
+        by_ref['D'+i].update(footprint='Diode_SMD:D_SOD-323',value='1N4148WS')
+        place('LED'+i,x,y+5.18,180 if forward else 0,'B')
+        place('C_LED'+i,x+sign*4.9,y+5.18+sign*.75,180 if forward else 0,'B')
+
+
 def compose(layout, *, inset_bay=False):
     if inset_bay:
         from .inset import split_plan, split_parts
@@ -43,17 +57,7 @@ def compose(layout, *, inset_bay=False):
             q['footprint'] = q['footprint'].replace('0603_1608','0402_1005')
     for ref,pose in CORE.items():
         place(ref,*pose)
-    for k in ordered['keys']:
-        x,y = k['center_mm']
-        i = str(k['id'])
-        if k['size_u'][0]==3:
-            by_ref['STAB'+i]['rotation']=0
-        forward = (ordered['rows']-1-k['matrix'][0])%2 == 0
-        sign = 1 if forward else -1
-        place('D'+i,x+3.26,y+1.34,-90,'B')
-        by_ref['D'+i].update(footprint='Diode_SMD:D_SOD-323',value='1N4148WS')
-        place('LED'+i,x,y+5.18,180 if forward else 0,'B')
-        place('C_LED'+i,x+sign*4.9,y+5.18+sign*.75,180 if forward else 0,'B')
+    place_field(ordered,by_ref,place)
     if inset_bay:
         split_parts(spec,place)
     cfg['spine_plan'] = spec

@@ -44,16 +44,16 @@ void paint(int i,int group,int layer,int kind,double x,double y,double u,double 
     double px=ox+pitch*k,py=oy+pitch*h;
     double t=clamp(((px-x)*a+(py-y)*b)/max(1e-14,a*a+b*b),0.,1.);
     double d=hypot(px-x-t*a,py-y-t*b)-r;
-    if(kind==1||kind==4)d=hypot(max({x-px,px-u,0.}),max({y-py,py-v,0.}));
+    if(kind==1||kind==4||kind==6)d=hypot(max({x-px,px-u,0.}),max({y-py,py-v,0.}));
     int id=h*W+k;
     double gap=kind==3?.255:kind==4?.21:.162;
     for(int z=0;z<2;z++)if(layer&(1<<z)){
         int j=id+z*N;
-        if(group && kind!=3 && d<=.00001)nets[i].terminals[group-1].push_back(j);
+        if(group && kind!=3 && d<=.00001 && (kind!=6 || hypot(px-(x+u)/2,py-(y+v)/2)<r))nets[i].terminals[group-1].push_back(j);
         for(int w=0;w<3;++w)if(d<gap+radius[w])block(w,j,i);
     }
     if(d<gap+.25)block(3,id,(kind==0||kind==1||kind==2)?i:0);
-    if((kind==1||kind==2) && d<.275)block(3,id,0);
+    if((kind==1||kind==2||kind==6) && d<.275)block(3,id,0);
  }
 }
 void visitDisk(int point,int width,int w,Mask bit,bool add){
@@ -147,6 +147,7 @@ bool wire(int i){
     return true;
 }
 void output(){
+ cout.precision(10);
  for(int i=1;i<(int)nets.size();i++){
     auto &n=nets[i];
     for(auto &path:n.paths){
@@ -163,8 +164,9 @@ void output(){
 int main(){
  int count;
  if(!(cin>>ox>>oy>>xmax>>ymax>>count)||count<0||count>60)return 1;
+ if(!(xmax>=ox && xmax-ox<=500 && ymax>=oy && ymax-oy<=500))return 1;
  W=1+int((xmax-ox)/pitch);H=1+int((ymax-oy)/pitch);N=W*H;
- if(W<1||W>1000||H<1||H>1000)return 1;
+ if(W<1||H<1||N>5000000)return 1;
  if(count==0)return 0;
  for(int w=0;w<4;w++){
     occupied[w].resize(2*N);fixedNet[w].resize(2*N);hist[w].resize(2*N);

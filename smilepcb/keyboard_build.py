@@ -74,6 +74,8 @@ def write_schematic(project, cfg, symbols):
                 groups[title].append(part)
             groups['STM32 / decoupling / debug'].sort(key=lambda part:part['ref']!='U_MCU')
             sections=list(groups.items())
+            if cfg.get('controller_title'):
+                sections[0] = (cfg['controller_title'], sections[0][1])
         else:
             import re
             key_rows={key['id']:key['matrix'][0] for key in cfg['layout']['keys']}

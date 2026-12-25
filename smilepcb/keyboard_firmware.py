@@ -104,7 +104,8 @@ def compile_qmk(project, output, tools):
     if child.returncode or timed_out.is_set():
         raise RuntimeError('QMK clean build failed; see '+str(output/'build.log'))
     files = {}
-    for suffix,path in [('bin',runtime/'smilepcb_generated_default.bin'),('elf',runtime/'.build/smilepcb_generated_default.elf')]:
+    image = 'uf2' if json.loads((project/'qmk/keyboard.json').read_text())['processor']=='RP2040' else 'bin'
+    for suffix,path in [(image,runtime/('smilepcb_generated_default.'+image)),('elf',runtime/'.build/smilepcb_generated_default.elf')]:
         dest = output/('firmware.'+suffix); shutil.copy2(path,dest)
         if not dest.stat().st_size: raise ValueError('Empty firmware artifact')
         files[suffix] = {'file':dest.name,'sha256':digest(dest),'bytes':dest.stat().st_size}

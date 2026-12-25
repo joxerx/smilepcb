@@ -4,7 +4,7 @@ import subprocess,time
 from ..keyboard_routing.native_graph import copper_graph
 from ..native_worker import p
 
-def extract(board,x0,y0,box,scope=None,returns=False):
+def extract(board,x0,y0,box,scope=None,returns=False,keepouts=()):
     from collections import defaultdict
     layers={p.F_Cu:1,p.B_Cu:2}
     def point(a):return a.x/1e6-x0,a.y/1e6-y0
@@ -38,7 +38,8 @@ def extract(board,x0,y0,box,scope=None,returns=False):
     for n in nets:
         for i,group in enumerate(members[n],1):
             for item in group:groups[item.m_Uuid.AsString()]=i
-    records=[]
+    # Solid edge cutouts, expressed in the routing window's reference frame.
+    records=[(0,0,3,4,*rect,0.) for rect in keepouts]
     def add(o,mask,typ,x,y,u,v,r,force=0):
         i=codes.get(o.GetNetname(),0) if not force else 0
         g=groups.get(o.m_Uuid.AsString(),0) if not force else 0
@@ -53,7 +54,10 @@ def extract(board,x0,y0,box,scope=None,returns=False):
                 if o.GetShape()==p.PAD_SHAPE_CIRCLE:
                     add(o,mask,2,x,y,x,y,o.GetSize().x/2e6)
                 else:
-                    add(o,mask,1,b.GetLeft()/1e6-x0,b.GetTop()/1e6-y0,b.GetRight()/1e6-x0,b.GetBottom()/1e6-y0,0.)
+                    # Rotated corners of the bounding box are not valid targets.
+                    # Keep the conservative obstacle but land in the inscribed disk.
+                    r=min(o.GetSize().x,o.GetSize().y)/2e6 if o.GetOrientationDegrees()%90 else 0.
+                    add(o,mask,6 if r else 1,b.GetLeft()/1e6-x0,b.GetTop()/1e6-y0,b.GetRight()/1e6-x0,b.GetBottom()/1e6-y0,r)
             if o.HasDrilledHole():
                 add(o,3,3,x,y,x,y,max(o.GetDrillSize().x,o.GetDrillSize().y)/2e6)
         for obj in f.GraphicalItems():
@@ -68,7 +72,7 @@ def extract(board,x0,y0,box,scope=None,returns=False):
             add(o,layers[o.GetLayer()],0,*point(o.GetStart()),*point(o.GetEnd()),o.GetWidth()/2e6)
     lines=[' '.join(map(str,box)),str(len(nets))]
     for n in nets:
-        w=2 if n in ('+5V','+5V_RGB') else 1 if n=='+3V3' else 0
+        w=2 if n in ('+5V','+5V_RGB','VRAW_USB') else 1 if n=='+3V3' else 0
         lines.append(f'{n} {w} {len(members[n])}')
     lines+=[' '.join(map(str,r)) for r in sorted(records)]
     return '\n'.join(lines)+'\n'
@@ -82,10 +86,10 @@ def solve(b,exe,deadline):
     wire(b,exe,deadline,0,0,(b.border[0][0]+.575,b.border[0][1]+.725,35.,b.border[2][1]),west_nets(b))
     wire(b,exe,deadline,x,y,(-27.,-12.,27.,round(b.border[2][1]-y,6)))
 
-def wire(b,exe,deadline,x,y,box,scope=None):
+def wire(b,exe,deadline,x,y,box,scope=None,*,keepouts=()):
     from .spine_native import F,B
-    data=extract(b.pcb,x,y,box,scope,returns=b.framed)
-    cp=subprocess.run([str(exe)],input=data,stdout=subprocess.PIPE,text=True,timeout=max(.1,min(44,deadline-time.monotonic())))
+    data=extract(b.pcb,x,y,box,scope,returns=b.framed,keepouts=keepouts)
+    cp=subprocess.run([str(exe)],input=data,stdout=subprocess.PIPE,text=True,timeout=max(.1,min(100 if b.spec.get("wings") else 44,deadline-time.monotonic())))
     if cp.returncode in (2,3):
         from ..keyboard_routing.spine_plan import SpineUnavailable
         raise SpineUnavailable('Could not close the local routing channel')
