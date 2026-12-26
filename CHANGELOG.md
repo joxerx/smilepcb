@@ -2,6 +2,24 @@
 
 Changes are recorded here and on the GitHub Releases page.
 
+## 2.3.0 (2026-12-27)
+
+- Open [Builder](https://smile.limited/builder/) to import KLE, adjust keys
+  and groups, preview the matrix, set per-key RGB and assign QMK keycodes.
+  Save a portable project and select STM32 or experimental Pro Micro RP2040.
+- Build a downloaded ZIP locally on Apple Silicon Macs. The launcher sets up
+  pinned tools, verifies cached installations and shows progress in Terminal
+  and an optional local browser view.
+- Add `--project`, `--package` and [standalone export](docs/manufacturing.md).
+  Review editable KiCad files, Gerbers and drills, BOM, CPL, firmware and
+  an offline order and assembly guide together. Compatible straight STM32
+  layouts can include an experimental layered MX case.
+- Reuse matching saved-board checks within one build. Always run a fresh
+  zone refill and DRC on the export copy. Verify the packaged files by hash.
+- Improve matrix assignment on unlabeled, angled Pro Micro layouts.
+  Pro Micro and case support remain experimental. Check fit and electrical
+  requirements before fabricating a prototype.
+
 ## 2.2.1 (2026-12-26)
 
 - Route parallel columns along angled key banks and thumb clusters in the

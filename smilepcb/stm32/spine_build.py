@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 from time import perf_counter
 
+from ..build_progress import phase
 from ..keyboard_build import export_netlist, write_schematic
 from ..keyboard_firmware import compile_qmk, digest, write_qmk
 from ..keyboard_libraries import create_libraries
@@ -18,6 +19,7 @@ from .spine_cells import compose
 
 
 def build(layout, out, input_hashes, tools, args):
+    phase('layout')
     started = perf_counter()
     frame = getattr(args, 'inset_frame', None)
     if frame:
@@ -63,6 +65,7 @@ def build(layout, out, input_hashes, tools, args):
     request = dict(project=str(project), cfg=cfg, fields=fields, paths=paths,
                    usb_max_length_nm=args.usb_max_length_nm,
                    budget_s=min(300,args.completion_budget_s))
+    phase('route')
     begin_route = perf_counter()
     if inset:
         helper = out/'channel-solver'
@@ -75,7 +78,9 @@ def build(layout, out, input_hashes, tools, args):
         raise SpineUnavailable(routing['unavailable'])
     end_route = perf_counter()
     record_creation(board,{},creator='spine-first')
-    rules = rule_checks(project,out/'checks',name,timeout_s=240)
+    phase('checks')
+    rules = rule_checks(project,out/'checks',name,timeout_s=240,
+                        handoff=getattr(args, 'check_handoff', None))
     try:
         require_clean_rules(rules)
     except ValueError as error:
@@ -86,6 +91,7 @@ def build(layout, out, input_hashes, tools, args):
         raise
     if routing['pad_gaps']:
         raise SpineUnavailable(f"Unconnected copper: {routing['pad_gaps']}")
+    phase('qmk')
     begin_firmware = perf_counter()
     compiler = compile_qmk(project,out/'firmware',tools)
     result = dict(complete=True, project=str(project), method='spine-first', input_sha256=input_hashes,

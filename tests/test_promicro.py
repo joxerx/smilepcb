@@ -149,3 +149,18 @@ def test_public_command_requires_new_target(tmp_path,monkeypatch):
     with pytest.raises(FileExistsError):
         build(SimpleNamespace(tools=None,keycodes=None,output=tmp_path))
     assert not list(tmp_path.iterdir())
+
+
+@pytest.mark.parametrize("columns,rows,angle", [(6,3,8),(4,4,11),(5,4,5)])
+def test_wing_matrix_without_coordinate_labels_keeps_each_half_row(columns,rows,angle):
+    pitch=columns*2+3
+    left=[[{"r":angle,"rx":0,"ry":0}]+["A"]*columns]+[["A"]*columns]*(rows-1)
+    right=[[{"r":-angle,"rx":pitch,"ry":0,"x":-columns}]+["B"]*columns]+[
+        [{"x":-columns}]+["B"]*columns]*(rows-1)
+    for rgb in (True,False):
+        cfg=design(json.dumps(left+right),rgb=rgb)
+        layout=cfg["layout"]
+        assert (layout["rows"],layout["cols"])==(rows*2,columns)
+        for i,key in enumerate(layout["keys"]):
+            row,col=divmod(i,columns)
+            assert key["matrix"]==[row,columns-1-col if row<rows else col]

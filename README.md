@@ -14,11 +14,16 @@ The local build produces an editable KiCad schematic and PCB, a bill of material
 router plans rows and LEDs together and turns groups of column traces as a bundle.
 See [three builds checked independently in KiCad](#three-rgb-builds-from-kle).
 
-[Check your KLE in the browser](https://smile.limited/#layout) · [Build your first board](https://smile.limited/guides/kle-to-kicad-and-qmk/) · [Compare routing tools](https://smile.limited/compare/)
+[Open Builder](https://smile.limited/builder/) · [Build your first board](https://smile.limited/guides/kle-to-kicad-and-qmk/) · [Compare routing tools](https://smile.limited/compare/)
 
 **[Play the interactive demo](https://joxerx.github.io/smilepcb/?play=1)** · [ANSI61 RGB](https://joxerx.github.io/smilepcb/?board=ansi61&play=1) · [Compact68 RGB](https://joxerx.github.io/smilepcb/?board=compact68&play=1) · [ST40 grid RGB](https://joxerx.github.io/smilepcb/?board=st40&play=1)
 
 [![Explore the routing replay with both copper layers visible](docs/images/routing-replay.png)](https://joxerx.github.io/smilepcb/?play=1)
+
+**New in 2.3.0** · [Open Builder](https://smile.limited/builder/) to edit your
+layout, choose a controller and configure RGB and QMK. Download a project ZIP
+and build it on an Apple Silicon Mac. Open the offline guide to review
+Gerbers, drills, BOM, placement files and firmware before ordering a prototype.
 
 **Updated in 2.2.1** · [Build a SparkFun Pro Micro RP2040 keyboard](docs/workflows/promicro.md)
 with castellated pads and the module's own USB-C port. The experimental
@@ -66,6 +71,15 @@ with zero ERC or DRC findings, opens or schematic mismatches under the
 
 ## Install
 
+**Apple Silicon Macs.** Choose **Build locally** in [Builder](https://smile.limited/builder/),
+save the ZIP in Downloads, unzip it and double-click `Build.command`. You can
+also copy the command on the **Run** step. Terminal runs the build. The local
+progress page links to the order guide when verification passes.
+See [one-command builds](docs/manufacturing.md#build-on-an-apple-silicon-mac)
+for requirements, output files and troubleshooting.
+
+### Manual CLI installation
+
 Python 3.11+ is required. Install the wheel from the
 [Releases page](https://github.com/joxerx/smilepcb/releases), or install source:
 
@@ -87,7 +101,7 @@ rectangular MX keys in the [supported sizes](docs/workflows/stm32.md#inputs-and-
 Matrix and RGB traces can follow the angle of a
 [rotated KLE cluster](docs/workflows/stm32.md#rotated-clusters). The router
 reads the angle from the layout.
-The build still needs explicit tool paths, the pinned public donor directory
+Manual CLI builds need explicit tool paths, the pinned public donor directory
 and a new output directory.
 
 Omit `--config` to infer one US QMK layer
@@ -133,6 +147,27 @@ For automatic builds, `selection.json` explains which engine ran.
 
 Review the keymap, parts, USB, power and physical fit before ordering or flashing.
 See [automatic routing](docs/auto-route.md) for fallback and failure handling.
+
+### Manufacturing package
+
+To build a saved Builder project and export its prototype package in one
+step, use the [local project workflow](docs/manufacturing.md#build-from-a-saved-project).
+The project carries the layout, per-key RGB setting and QMK assignments.
+
+After a successful STM32 or experimental Pro Micro build, export a prototype package locally. Use the same
+KiCad 10 installation. Choose a new folder outside the build directory.
+
+```sh
+smilepcb package --build ./build/keyboard --output ./order/keyboard \
+  --kicad-cli /path/to/kicad-cli --case
+```
+
+Open `order/keyboard/Guide.html` offline. The matching `order/keyboard.zip`
+includes KiCad sources, fabrication plots and drills, assembly data, QMK firmware
+and a part locator. The optional STM32-only `--case` exports an experimental layered case
+with a rear USB-C mount for the C5-JSH daughterboard on compatible straight
+MX boards. Review part numbers, orientations and fit
+before ordering. See [production files and checks](docs/manufacturing.md).
 
 ## CLI, MCP and development
 

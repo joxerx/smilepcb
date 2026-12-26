@@ -65,7 +65,8 @@ def compile_qmk(project, output, tools):
     gcc = bindir/'arm-none-eabi-gcc'
     gcc.write_text(f'#!{sys.executable}\nimport os,sys\nos.environ["DYLD_LIBRARY_PATH"]={libs!r}\nos.execv({compiler!r},[{compiler!r},*sys.argv[1:]])\n')
     gcc.chmod(0o700)
-    shutil.copy2(tools['dfu_suffix'],bindir/'dfu-suffix')
+    if 'dfu_suffix' in tools:
+        shutil.copy2(tools['dfu_suffix'],bindir/'dfu-suffix')
     ini = bindir/'qmk.ini'
     ini.write_text('[user]\nqmk_home = '+str(runtime)+'\noverlay_dir = '+str(output/'disabled-userspace')+'\n')
     command = [str(tools['qmk_bin']),'--config-file',str(ini),'compile','--clean','-j','2',

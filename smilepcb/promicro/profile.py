@@ -98,9 +98,21 @@ def matrix(layout, *, physical_rows=False):
         if len(set(pairs)) != len(keys):
             raise ValueError('Duplicate KLE matrix coordinates')
     else:
-        # Split ordinary rows into contiguous banks of at most eight.
-        ordered = sorted(keys,key=lambda k:(k['matrix'][0],k['center_mm'][0]))
-        by_id = {k['id']:divmod(i,8) for i,k in enumerate(ordered)}
+        # A KLE row may span both hands. Keep each half-row together and
+        # number columns from the module out, independent of KLE input order.
+        center = layout['module_center_x']
+        ranks = {}
+        for key in keys:
+            bank = key['center_mm'][0] > center
+            ranks.setdefault((bank,key['matrix'][0]),[]).append(key)
+        by_id = {}
+        row = 0
+        for _,line in sorted(ranks.items()):
+            line.sort(key=lambda k:(abs(k['center_mm'][0]-center), k['id']))
+            for start in range(0,len(line),8):
+                for col,key in enumerate(line[start:start+8]):
+                    by_id[key['id']] = row,col
+                row += 1
         pairs = [by_id[k['id']] for k in keys]
     rows = max(r for r,c in pairs)+1
     cols = max(c for r,c in pairs)+1

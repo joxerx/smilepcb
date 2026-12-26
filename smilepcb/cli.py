@@ -25,7 +25,12 @@ def main():
     preview.add_argument('--output', type=Path, help='New JSON file (default: stdout)')
     preview.add_argument('--rgb', action='store_true', help='Enable per-key RGB')
     build = commands.add_parser('build', help='Build a new STM32 keyboard from KLE')
-    for name in ('kle','tools','output'):
+    inputs = build.add_mutually_exclusive_group(required=True)
+    inputs.add_argument('--kle', type=Path)
+    inputs.add_argument('--project', type=Path, help='Saved Builder project with KLE, RGB and QMK assignments')
+    build.add_argument('--package', type=Path, help='Export a production package into this new folder after the build')
+    build.add_argument('--case', action='store_true', help='Include an experimental MX case in --package')
+    for name in ('tools','output'):
         build.add_argument('--'+name, required=True, type=Path)
     config_mode = build.add_mutually_exclusive_group()
     config_mode.add_argument('--config', type=Path, help='Explicit keyboard JSON instead of inferring a US keymap')
@@ -61,9 +66,36 @@ def main():
     build.add_argument('--usb-max-length-mm',type=parse_usb_max_length_mm,default=...,dest='usb_max_length_nm',help='Absolute USB geometry cap in mm (default 20); none removes only this cap, not DRC/skew checks')
     from .promicro import __main__ as promicro
     promicro.arguments(commands.add_parser('promicro',help='Experimental SparkFun Pro Micro RP2040 carrier'))
+    package_cmd = commands.add_parser("package", help="Export fabrication, assembly, firmware and offline instructions")
+    package_cmd.add_argument("--build", required=True, type=Path, help="Completed build directory")
+    package_cmd.add_argument("--output", required=True, type=Path, help="New folder outside the build, also saves a ZIP")
+    package_cmd.add_argument("--case", action="store_true", help="Include experimental sandwich case for rectangular MX layouts")
+    package_cmd.add_argument("--kicad-cli", type=Path, help="Path to kicad-cli 10")
     args = parser.parse_args()
+    if args.command in ("build", "promicro", "package"):
+        from .build_progress import cli_progress
+        with cli_progress():
+            return _dispatch(parser, args)
+    return _dispatch(parser, args)
+
+
+def _dispatch(parser, args):
+    from .build_progress import phase
     if args.command == 'promicro':
+        from .promicro import __main__ as promicro
         return promicro.run(parser,args)
+    if args.command == "package":
+        import os
+        import subprocess
+        from .manufacturing import package
+        try:
+            cli = args.kicad_cli or os.environ.get("SMILEPCB_KICAD_CLI", "kicad-cli")
+            stats = package(args.build, args.output, cli, args.case)
+            phase(None)
+            print(json.dumps(stats, indent=2))
+        except (ValueError, KeyError, OSError, subprocess.TimeoutExpired) as error:
+            parser.exit(1, f"Cannot package build. {error}\n")
+        return
     if args.command == 'infer-config':
         try:
             from .stm32.generate import layout_inputs
@@ -77,20 +109,44 @@ def main():
             parser.exit(1, str(error) + '\n')
         return
     if args.command == 'build':
+        import subprocess
+        from .builder_project import build_inputs
+        if args.project and (args.config or args.rgb):
+            parser.error("--project already includes RGB and keycodes. Omit --rgb and --config.")
+        if args.case and not args.package:
+            parser.error("--case requires --package DIR")
         try:
             from .stm32.generate import generate_keyboard
-            result = generate_keyboard(args.kle,args.config,args.tools,args.output,
-                controller_source=args.controller_source,**({'spine_first':True} if args.spine_first else {}),
-                **({'inset_frame':args.inset_frame} if args.inset_frame else {}),
-                **({'auto_route':True} if args.auto_route else {}),process_profile=args.process_profile,
-                usb_max_length_nm=args.usb_max_length_nm,component_corridors=args.component_corridors,
-                matrix_style=args.matrix_style,rgb=args.rgb,fast_finish=args.fast_finish,field_first=args.field_first,retain_field=args.retain_field,
-                trial_fill=args.trial_fill,search_lookahead=args.search_lookahead,
-                routing_quality=args.routing_quality or (... if args.auto_route else 'turns'),
-                completion_budget_s=args.completion_budget_s,
-                placement_attempts=args.placement_attempts,placement_budget_s=args.placement_budget_s,coherent_via_banks=args.coherent_via_banks,unified_controller_plan=args.unified_controller_plan)
+            if args.package:
+                from .manufacturing import check_destination, package
+                from .check_handoff import CheckHandoff
+                handoff = CheckHandoff()
+                from .keyboard_tools import load_tools
+                check_destination(args.output,args.package)
+                kicad = Path(load_tools(args.tools)["kicad_app"])/"Contents/MacOS/kicad-cli"
+            with build_inputs(args) as (kle, config):
+                result = generate_keyboard(kle,config,args.tools,args.output,
+                    controller_source=args.controller_source,
+                    **({"check_handoff": handoff} if args.package else {}), **({'spine_first':True} if args.spine_first else {}),
+                    **({'inset_frame':args.inset_frame} if args.inset_frame else {}),
+                    **({'auto_route':True} if args.auto_route else {}),process_profile=args.process_profile,
+                    usb_max_length_nm=args.usb_max_length_nm,component_corridors=args.component_corridors,
+                    matrix_style=args.matrix_style,rgb=args.rgb,fast_finish=args.fast_finish,field_first=args.field_first,retain_field=args.retain_field,
+                    trial_fill=args.trial_fill,search_lookahead=args.search_lookahead,
+                    routing_quality=args.routing_quality or (... if args.auto_route else 'turns'),
+                    completion_budget_s=args.completion_budget_s,
+                    placement_attempts=args.placement_attempts,placement_budget_s=args.placement_budget_s,coherent_via_banks=args.coherent_via_banks,unified_controller_plan=args.unified_controller_plan)
+            if args.package:
+                if not result.get("complete"):
+                    raise ValueError("Build incomplete. No package exported.")
+                try:
+                    stats = package(args.output,args.package,kicad,args.case,handoff=handoff)
+                except (ValueError,OSError,KeyError,subprocess.TimeoutExpired) as error:
+                    raise ValueError(f"Build saved in {args.output}. Retry only the package step. {error}") from error
+                result = dict(result, package=dict(path=str(args.package),summary=stats))
         except (ValueError,OSError,RuntimeError) as error:
             parser.exit(1,str(error)+'\n')
+        phase(None)
         print(json.dumps(result,indent=2))
         return
     from .service import apply_plan, create_fixture, inspect_project, verify_project

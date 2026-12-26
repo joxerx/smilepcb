@@ -15,8 +15,10 @@ module. A conventional filled 60% layout usually lacks that space.
 
 The angled profile accepts up to 12 sense rows and 8 columns. To preserve
 a matrix, label every key with a unique zero-based `row,column` pair.
-Otherwise the generator assigns contiguous groups of up to eight keys in
-physical row order. Aligned banks require 3 to 8 rows and at most six
+Otherwise the generator assigns rows separately on each side of the module.
+Columns run from the module outward. A half-row wider than eight keys uses
+additional scan rows. Check the new scan coordinates and use matching firmware
+when rebuilding older unlabeled layouts. Aligned banks require 3 to 8 rows and at most six
 columns per side. The two sides share a PCB and ground plane. Split
 keyboards connected by a cable and other Pro Micro variants are unsupported.
 

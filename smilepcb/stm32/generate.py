@@ -16,6 +16,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from smilepcb.keyboard_tools import load_tools,configure_kicad
+from smilepcb.build_progress import phase, reporting
 from smilepcb.keyboard_layout import parse_layout, resolve_layout
 from .context import run_context,STAGED_GENERATION_PROFILE
 from .fixture_inputs import load_fixture
@@ -144,7 +145,8 @@ def _choose_route(args, layout, out, input_hashes, tools, general):
         if placement:
             choice['placement'] = placement
         (out/'selection.json').write_text(json.dumps(choice, indent=2)+'\n')
-        print(f'Routing: {engine} ({reason})', file=sys.stderr, flush=True)
+        if not reporting():
+            print(f'Routing: {engine} ({reason})', file=sys.stderr, flush=True)
         return choice
 
     if not layout['rgb'] or any(k.get('angle_deg') for k in layout['keys']):
@@ -224,6 +226,7 @@ def _execute(kle_file,config_file,tools_file,output,controller_source,args):
                 from .spine_build import build
                 return build(layout, out, input_hashes, tools, args)
             def general():
+                phase('general')
                 return _pipeline(args,layout,kle_file,config_file,out,inputs,source_files,source_hashes,input_hashes,tools)
             if not getattr(args, 'auto_route', False):
                 return general()
@@ -239,7 +242,7 @@ def _execute(kle_file,config_file,tools_file,output,controller_source,args):
         raise
 
 
-def generate_keyboard(kle_file,config_file=None,tools_file=None,output=None,*,controller_source=None,spine_first=False,auto_route=False,rgb=False,inset_frame=None,
+def generate_keyboard(kle_file,config_file=None,tools_file=None,output=None,*,controller_source=None,spine_first=False,auto_route=False,rgb=False,inset_frame=None,check_handoff=None,
                       process_profile='fr4-2l-1oz-0p5-0p2',routing_quality=...,
                       completion_budget_s=3600,placement_attempts=8,placement_budget_s=220,coherent_via_banks=False,unified_controller_plan=False,component_corridors=False,usb_max_length_nm=...,matrix_style="standard",fast_finish=False,field_first=False,retain_field=False,trial_fill=False,search_lookahead=False):
     """Generate from KLE with an optional explicit keymap and require native/QMK proof."""
@@ -272,6 +275,7 @@ def generate_keyboard(kle_file,config_file=None,tools_file=None,output=None,*,co
     if inset_frame and not (spine_first or auto_route):
         raise ValueError('A mechanical frame requires --spine-first or --auto-route')
     args.inset_frame = inset_frame
+    args.check_handoff = check_handoff
     args.spine_first = spine_first
     if spine_first:
         from smilepcb.keyboard_process import COMPACT_VIAS
@@ -528,6 +532,7 @@ def _pipeline(args,validated_layout,kle_file,config_file,out,inputs,source_files
         if checks['erc']['severity'] or checks['drc']['severity'].get('error') or checks['drc']['schematic_parity']:
             (out/'failure.json').write_text(json.dumps({'complete':False,'stage':'post-router native rules','checks':checks},indent=2)+'\n')
             raise ValueError('Native post-router errors must be resolved before completion/firmware work')
+        phase('finish')
         promoted=early is not None and early.finish(history,started)
     if not promoted:
         stage('complete',finish_command,finish_timeout)

@@ -46,7 +46,7 @@ def export_netlist(project, output, name=NAME):
     return pins, paths, fields
 
 
-def scoped_footprint_table(project, board):
+def scoped_footprint_table(project, board, *, support=None):
     """Load referenced fallback libraries while preserving project overrides.
 
     KiCad 10 waits for its library manager before starting DRC. Enumerating
@@ -59,7 +59,7 @@ def scoped_footprint_table(project, board):
     local=project/'fp-lib-table'
     local_rows=s.children(s.read(local),'lib') if local.exists() else []
     overrides={str(s.one(n,'name')[1]) for n in local_rows}
-    table=s.read(SUPPORT/'template/fp-lib-table')
+    table=s.read((support or SUPPORT)/'template/fp-lib-table')
     table[:]=[n for n in table if s.tag(n)!='lib' or str(s.one(n,'name')[1]) in required-overrides]
     for row in local_rows:
         if str(s.one(row,'name')[1]) not in required:continue
@@ -70,7 +70,7 @@ def scoped_footprint_table(project, board):
     return s.sx.dumps(table)+'\n'
 
 
-def rule_checks(project, destination, name=NAME, *, timeout_s=90, deadline=None, refill=False):
+def rule_checks(project, destination, name=NAME, *, timeout_s=90, deadline=None, refill=False, handoff=None):
     if type(timeout_s) not in (int,float) or not 0 < timeout_s <= 240:
         raise ValueError('Native check budget must be positive and at most 240 seconds')
     def remaining():
@@ -85,14 +85,18 @@ def rule_checks(project, destination, name=NAME, *, timeout_s=90, deadline=None,
     shutil.copy2(SUPPORT/'template/sym-lib-table',config/'sym-lib-table')
     (config/'fp-lib-table').write_text(scoped_footprint_table(project,project/(name+'.kicad_pcb')))
     env = environment(); env["KICAD_CONFIG_HOME"] = str(config.parent)
+    from .check_handoff import FLAGS, BOARD_FLAGS, fingerprint
+    capture = handoff is not None and not refill and name == "keyboard"
+    before = fingerprint(project, KICAD_CLI, env) if capture else None
+    raw = []
     summary = {}
     for domain, kind, suffix in (("sch", "erc", "kicad_sch"), ("pcb", "drc", "kicad_pcb")):
         target = destination / (kind + ".json")
-        args = [KICAD_CLI, domain, kind, "--format", "json", "--severity-all", "--exit-code-violations", "-o", str(target)]
+        args = [KICAD_CLI, domain, kind, *FLAGS, "-o", str(target)]
         if kind == "drc":
-            args.append("--schematic-parity")
+            args.extend(BOARD_FLAGS if capture or refill else ("--schematic-parity",))
             if refill:
-                args.extend(["--refill-zones", "--all-track-errors"])
+                args.append("--refill-zones")
         try:
             result = subprocess.run([*args, str(project / (name + "." + suffix))], capture_output=True, text=True, env=env, timeout=remaining())
         except subprocess.TimeoutExpired as error:
@@ -102,12 +106,15 @@ def rule_checks(project, destination, name=NAME, *, timeout_s=90, deadline=None,
         (destination / (kind + ".log")).write_text(result.stdout + result.stderr)
         remaining()
         if result.returncode not in (0, 5): raise RuntimeError(result.stdout + result.stderr)
-        data = json.loads(target.read_text())
+        raw.append(target.read_bytes())
+        data = json.loads(raw[-1])
         violations = [v for sheet in data["sheets"] for v in sheet["violations"]] if kind == "erc" else data["violations"]
         summary[kind] = {"exit_code": result.returncode, "severity": dict(Counter(v["severity"] for v in violations)),
                          "types": dict(Counter(v["type"] for v in violations)),
                          "schematic_parity": len(data.get("schematic_parity", [])),
                          "unconnected_items": len(data.get("unconnected_items", []))}
+    if capture and not any(s["exit_code"] for s in summary.values()):
+        handoff.capture(before, fingerprint(project, KICAD_CLI, env), raw)
     (destination / "summary.json").write_text(encode(summary))
     return summary
 

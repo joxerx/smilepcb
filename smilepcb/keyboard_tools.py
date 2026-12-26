@@ -9,13 +9,16 @@ FIELDS = {'kicad_app','java','freerouting_jar','qmk_home','qmk_bin','arm_gcc','c
 JAR_SHA256 = 'f6f51bb02245e8e717f9359bd260cc9c5c0b1bc0acc8b7cb2cd5b8ffeb5de3c7'
 
 
-def load_tools(filename):
+def load_tools(filename, *, module=False):
     path=Path(filename)
     if not path.is_file() or path.stat().st_size>65536:
         raise ValueError('Toolchain configuration must be a bounded JSON file')
     data=json.loads(path.read_text())
-    if not isinstance(data,dict) or set(data)!=FIELDS:
-        raise ValueError('Toolchain configuration requires: '+', '.join(sorted(FIELDS)))
+    # The castellated carrier has no Java router or STM32 DFU stage.
+    # Continue accepting full, previously provisioned configurations.
+    expected = FIELDS - {'java','freerouting_jar','dfu_suffix'} if module else FIELDS
+    if not isinstance(data,dict) or set(data) not in (expected,FIELDS):
+        raise ValueError('Toolchain configuration requires: '+', '.join(sorted(expected)))
     result={}
     for key,value in data.items():
         values=value if key=='compiler_libraries' else [value]
@@ -30,7 +33,7 @@ def load_tools(filename):
             if key!='freerouting_jar' and any(not os.access(p,os.X_OK) for p in paths):
                 raise ValueError('Toolchain program is not executable: '+key)
         result[key]=[str(p) for p in paths] if key=='compiler_libraries' else str(paths[0])
-    if hashlib.sha256(Path(result['freerouting_jar']).read_bytes()).hexdigest()!=JAR_SHA256:
+    if 'freerouting_jar' in result and hashlib.sha256(Path(result['freerouting_jar']).read_bytes()).hexdigest()!=JAR_SHA256:
         raise ValueError('Toolchain requires the pinned Freerouting 2.5.0 JAR')
     app=Path(result['kicad_app'])/'Contents'
     required=[app/'MacOS/kicad-cli',app/'Frameworks/Python.framework/Versions/Current/bin/python3',app/'SharedSupport']
