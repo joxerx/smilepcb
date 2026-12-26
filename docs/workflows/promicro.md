@@ -42,6 +42,35 @@ you can omit `--keycodes` to infer a US keymap. Coordinate labels carry no
 typing assignment. Supply codes for those layouts and review any `KC_NO`
 before flashing.
 
+### Optional physical rows
+
+The default preserves explicit KLE scan addresses. On two tilted banks with
+a `row,column` label on every switch, add `--physical-rows` to move isolated
+outer switches into the rows they line up with. The planner measures the
+offset in each bank's local axes and looks for a common free scan column.
+This can shorten row and LED connections at the cost of a longer column.
+It works with both direct GPIO and RGB.
+
+```sh
+smilepcb promicro --kle layout.kle.json --tools tools.json --physical-rows \
+  --rgb --keycodes codes.json --output build/physical-rgb
+```
+
+Review `project/matrix-map.json` for the original label, final matrix address
+and keycode of each switch. The KLE geometry and keycode order stay fixed.
+The PCB wiring and firmware can both change. Keep each build paired with
+its own UF2. If the new rows would exceed the available outputs, omit the
+flag to keep the original matrix.
+
+## Angled column routing
+
+The router tries to keep columns parallel below each bank of switches,
+including the thumb keys. It can slide a shared turn past a ground via
+without moving individual lanes out of the bundle. If the full bundle
+cannot fit, the router uses the bottom edge instead. Check for
+`column_contour_mm` in `selection.json` to see the selected contour offset
+in millimeters. The field is absent for the bottom-edge route.
+
 ## Review the build
 
 Open `project/keyboard.kicad_pro`. Check `project/BOM.csv`, the keymap in

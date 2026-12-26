@@ -12,14 +12,14 @@ def dump(path,data):
     path.write_text(json.dumps(data,indent=2)+'\n')
 
 
-def prepare(kle,out,codes=None,*,rgb=True):
+def prepare(kle,out,codes=None,*,rgb=True,physical_rows=False):
     from .. import lab_tools
     from ..keyboard_build import write_schematic
     from ..keyboard_libraries import create_libraries
     from ..keyboard_process import project_settings, COMPACT_VIAS
     from . import profile,firmware
     text = kle.read_bytes().decode('utf-8')
-    cfg = profile.design(text,codes,rgb=rgb)
+    cfg = profile.design(text,codes,rgb=rgb,physical_rows=physical_rows)
     if all(k['keycode']=='KC_NO' for k in cfg['layout']['keys']):
         raise ValueError('All keys are disabled. Supply --keycodes with a JSON array in KLE order.')
     project = out/'project'
@@ -28,6 +28,10 @@ def prepare(kle,out,codes=None,*,rgb=True):
     dump(project/'keyboard.json',dict(schema=1,name=cfg['layout']['name'],profile=profile.PROFILE,
         keycodes=[k['keycode'] for k in cfg['layout']['keys']],rgb=rgb,
         routing_engine='spine-first'))
+    if physical_rows:
+        dump(project/'matrix-map.json', [
+            dict(id=k['id'], label=k['label'], matrix=k['matrix'], keycode=k['keycode'])
+            for k in cfg['layout']['keys']])
     symbols = create_libraries(project)
     profile.library(project,symbols)
     write_schematic(project,cfg,symbols)
@@ -59,6 +63,8 @@ def arguments(parser):
     for name in ('kle','tools','output'):
         parser.add_argument('--'+name,required=True,type=Path)
     parser.add_argument('--keycodes',type=Path,help='JSON array of KC_ codes in KLE order')
+    parser.add_argument('--physical-rows',action='store_true',
+                        help='Reassign displaced outer keys to their physical rows on tilted banks. Changes scan coordinates.')
     parser.add_argument('--rgb',action='store_true',help='Use a 74HC138 decoder and switched per-key RGB')
 
 
@@ -76,7 +82,7 @@ def build(args):
     configure_kicad(tools,out)
     from .. import lab_tools
     from ..keyboard_firmware import compile_qmk
-    project=prepare(args.kle,out,codes,rgb=args.rgb)
+    project=prepare(args.kle,out,codes,rgb=args.rgb,physical_rows=args.physical_rows)
     placed=time.monotonic()
     print('Placed components. Routing with the two-layer spine engine.',flush=True)
     env=lab_tools.environment()

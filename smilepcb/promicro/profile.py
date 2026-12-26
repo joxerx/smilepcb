@@ -90,7 +90,7 @@ def placement(layout):
     return [round(min(((a+b)/2 for a,b in free),key=lambda x:abs(x-w/2)),5), -2.]
 
 
-def matrix(layout):
+def matrix(layout, *, physical_rows=False):
     keys = layout['keys']
     labels = [re.fullmatch(r'\s*(\d+)\s*,\s*(\d+)\s*', k['label']) for k in keys]
     if all(labels):
@@ -106,6 +106,12 @@ def matrix(layout):
     cols = max(c for r,c in pairs)+1
     if cols > 8 or rows > 12 or {r for r,c in pairs} != set(range(rows)):
         raise ValueError('Decoder profile requires up to 12 sense lines and 8 decoded columns')
+    if physical_rows:
+        if not all(labels):
+            raise ValueError('Physical rows require explicit row,column labels')
+        from .physical_rows import align_edges
+        pairs = align_edges(keys, pairs, layout['module_center_x'])
+        cols = max(c for r,c in pairs)+1
     for key, pair in zip(keys,pairs):
         key['matrix'] = list(pair)
     layout.update(rows=rows,cols=cols)
@@ -126,7 +132,7 @@ def matrix(layout):
     layout['gpio'] = dict(rows=pins,cols=['Y'+str(i) for i in range(cols)],address=ADDR,**LED_IO)
 
 
-def design(text, codes=None, *, rgb=True):
+def design(text, codes=None, *, rgb=True, physical_rows=False):
     layout,_ = resolve_layout(text, matrix_style='ordered', rgb=rgb)
     layout['profile'] = PROFILE
     origin = placement(layout)
@@ -134,7 +140,11 @@ def design(text, codes=None, *, rgb=True):
     from .spine_plan import plan, cells, SUPPORT
     if any(k.get('angle_deg') for k in layout['keys']):
         from .wing_plan import plan
-    spec = plan(layout,origin)
+        spec = plan(layout,origin,physical_rows=physical_rows)
+    elif physical_rows:
+        raise ValueError('Physical rows require tilted banks')
+    else:
+        spec = plan(layout,origin)
     if codes is not None:
         if not isinstance(codes,list) or len(codes)!=len(layout['keys']) or any(not isinstance(c,str) or not re.fullmatch('KC_[A-Z0-9_]{1,32}',c) for c in codes):
             raise ValueError('Expected one KC_ code per key')

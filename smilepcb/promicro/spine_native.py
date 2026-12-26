@@ -111,6 +111,8 @@ def run(project,place_only=False):
         column_vias=sum(t.GetNetname().startswith('COL') for t in vias),
         module_origin=b.spec['center'],ranks=len(b.rows),columns=request['cfg']['layout']['cols'],
         pad_gaps=pad_gaps(saved))
+    if hasattr(b, 'collector_margin'):
+        details['column_contour_mm'] = b.collector_margin
     (out/'selection.json').write_text(json.dumps(details,indent=2)+'\n')
     print(details,flush=True)
 

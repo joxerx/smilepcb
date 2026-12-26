@@ -20,11 +20,14 @@ See [three builds checked independently in KiCad](#three-rgb-builds-from-kle).
 
 [![Explore the routing replay with both copper layers visible](docs/images/routing-replay.png)](https://joxerx.github.io/smilepcb/?play=1)
 
-**New in 2.2.0** · [Build a SparkFun Pro Micro RP2040 keyboard](docs/workflows/promicro.md)
+**Updated in 2.2.1** · [Build a SparkFun Pro Micro RP2040 keyboard](docs/workflows/promicro.md)
 with castellated pads and the module's own USB-C port. The experimental
 `smilepcb promicro` command supports two switch banks with room at the top
 for the module. Choose per-key RGB with a decoder, or direct GPIO scanning
 on compatible angled layouts without RGB.
+On angled boards, column bundles can follow the thumb keys. Use
+`--physical-rows` to align eligible outer keys with their neighbors and
+review any matrix changes in `project/matrix-map.json`.
 
 **In 2.1.0** · On dense RGB grids the controller and connector can fit
 between sockets inside the KLE outline. This path requires a C++17 compiler.

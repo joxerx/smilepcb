@@ -2,6 +2,17 @@
 
 Changes are recorded here and on the GitHub Releases page.
 
+## 2.2.1 (2026-12-26)
+
+- Route parallel columns along angled key banks and thumb clusters in the
+  experimental [Pro Micro workflow](docs/workflows/promicro.md). Keep the
+  bottom-edge route when a shared path does not fit.
+- Align row, power and RGB turns across fanned keys. Account for LED pad
+  offsets, ground vias and socket clearance on steep steps.
+- Add opt-in `--physical-rows` for coordinate-labeled angled layouts. Write
+  the resulting scan assignments to `project/matrix-map.json` and use them
+  for the schematic, PCB and QMK. The default keeps existing assignments.
+
 ## 2.2.0 (2026-12-25)
 
 - Add the experimental [SparkFun Pro Micro RP2040 workflow](docs/workflows/promicro.md).
