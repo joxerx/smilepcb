@@ -116,6 +116,10 @@ class WingSpines(ModuleSpines):
         ends = {(c, right): line[-1] for (c, right), line in banks.items()}
         if self.contoured_columns(ends, ports, pitch):
             return
+        # A deep thumb can intersect an adjacent horizontal collector.
+        # Reserve only legal drops. The channel solver reconnects the others.
+        index = LocalRouter(self.pcb, compact=True)
+        lanes = []
         for (c,right),end in ends.items():
             if max(end['size_u'])>=2:
                 continue
@@ -124,8 +128,13 @@ class WingSpines(ModuleSpines):
             d=min(3.,y-p[1]-.3)
             if d<=0 or abs(p[0]-x)<d:
                 continue
-            self.trace('COL'+str(c),F,.18,self.pad('SW'+str(end['id']),1),p,(p[0],y-d),
-                       (p[0]+(-d if right else d),y),(x,y))
+            path = [self.pad('SW'+str(end['id']),1),p,(p[0],y-d),
+                    (p[0]+(-d if right else d),y),(x,y)]
+            candidate = ('COL'+str(c), path)
+            if self.contour_clear(index, [*lanes, candidate]):
+                lanes.append(candidate)
+        for net, path in lanes:
+            self.trace(net, F, .18, *path)
 
     def contoured_columns(self, ends, ports, pitch):
         # Try one shared clearance from the bottom switches. A different

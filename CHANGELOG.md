@@ -13,6 +13,8 @@ Changes are recorded here and on the GitHub Releases page.
 - On experimental Pro Micro RP2040 RGB carriers, move the scan decoder
   and its bypass capacitor together. The module still mounts on the front
   by hand. Keep the original decoder side when required.
+- Retry interrupted support connections within the routing deadline. On
+  tilted carriers, check for crossing column drops before fixing a lane.
 - Pass `--dual-smt` for the previous placement. With `build --spine-first`,
   use `--bottom-smt` to require bottom-only SMT. Electrical checks, QMK
   compilation and the independent refill check remain required for export.

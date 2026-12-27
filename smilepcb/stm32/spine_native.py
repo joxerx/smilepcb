@@ -708,6 +708,11 @@ class Spines:
             router.search_budget_s = 3
             router.via_cost_nm = 1900000
             route_components(self.pcb,router,set(nets),refresh_components=True)
+            if self.spec.get('bottom_smt'):
+                from smilepcb.stm32.single_side import retry_interrupted
+                recovered = retry_interrupted(self.pcb, router, route_components)
+                if recovered:
+                    print('Recovered interrupted support connections', recovered, file=sys.stderr)
             print('routed',nets[0],len(router.added),file=sys.stderr,flush=True)
         if self.irregular:
             route_components(self.pcb,router,self.irregular,refresh_components=True)

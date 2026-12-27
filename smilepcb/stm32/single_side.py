@@ -66,3 +66,25 @@ def prepare(cfg):
     cfg['rgb_routing']['driver_position_mm'] = [
         round(a + b, 6) for a, b in zip(spec['center'], parts['R_RGB']['pcb'])
     ]
+
+
+def retry_interrupted(board, router, route):
+    """Give only time-limited support searches a second chance on existing copper."""
+    interrupted = {
+        attempt['net'] for attempt in router.graph_diagnostic['attempts']
+        if not attempt['connected'] and any(
+            step.get('search', {}).get('reason') in ('search_budget', 'validation_budget')
+            for step in attempt['searches']
+        )
+    }
+    if not interrupted or router.expired():
+        return 0
+    # Keep the global deadline, expansion limit, grid and all accepted routes.
+    # Recompute components so that incidental joins need no further search.
+    connection, search = router.connection_budget_s, router.search_budget_s
+    try:
+        router.connection_budget_s = 2 * connection
+        router.search_budget_s = 2 * search
+        return route(board, router, interrupted, refresh_components=True)
+    finally:
+        router.connection_budget_s, router.search_budget_s = connection, search

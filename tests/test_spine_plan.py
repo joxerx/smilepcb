@@ -208,3 +208,26 @@ def test_bottom_smt_never_falls_back_to_dual_side(mode, tmp_path):
         generate_keyboard('keys.json', tools_file='tools.json', output=tmp_path / 'out',
                           bottom_smt=True, **mode)
     assert not (tmp_path / 'out').exists()
+
+
+def test_retry_interrupted_supports_respects_outer_deadline_and_completed_routes():
+    from types import SimpleNamespace
+    from smilepcb.stm32.single_side import retry_interrupted
+    def attempt(net, reason, connected=False):
+        return dict(net=net, connected=connected, searches=[dict(search=dict(reason=reason))])
+    router = SimpleNamespace(connection_budget_s=3.5, search_budget_s=3, expired=lambda:False,
+        graph_diagnostic=dict(attempts=[
+            attempt('a', 'search_budget'), attempt('a', 'validation_budget'),
+            attempt('b', 'frontier_exhausted'), attempt('c', 'search_budget', True),
+            attempt('d', 'expansion_budget'), attempt('e', 'validation_budget')]))
+    calls = []
+    def route(board, route_engine, nets, refresh_components):
+        calls.append(nets)
+        assert route_engine is router and refresh_components
+        assert (router.connection_budget_s, router.search_budget_s) == (7,6)
+        return 2
+    assert retry_interrupted(None, router, route) == 2
+    assert (router.connection_budget_s, router.search_budget_s) == (3.5,3)
+    router.expired = lambda: True
+    assert retry_interrupted(None, router, route) == 0
+    assert calls == [{'a','e'}]
