@@ -8,7 +8,7 @@ import json
 sys.path.insert(0,str(Path(__file__).resolve().parents[2]))
 from smilepcb.keyboard_native import populate_board, verify_usb_pair, p
 from smilepcb.keyboard_process import apply_native_rules, COMPACT_VIAS
-from smilepcb.keyboard_routing.spine_plan import LANE, PITCH, SpineUnavailable, fit_parallel_lanes, led_floor
+from smilepcb.keyboard_routing.spine_plan import LANE, PITCH, SpineUnavailable, bank_offset, fit_parallel_lanes, led_floor
 
 F, B = p.F_Cu, p.B_Cu
 POWER = '+5V_RGB'
@@ -514,7 +514,7 @@ class Spines:
             height = y+self.back_offset
             pitch = self.bank_pitch[s]
             turn = self.x+s*(9.23+i*(LANE*(math.sqrt(2)-1) if pitch==LANE else .42*math.sqrt(2)-pitch))
-            vert = self.x+s*(6.35+.42*i)
+            vert = self.x+s*bank_offset(i)
             first = self.pin['COL'+str(self.spec['middle']+s)]
             foot = self.x+s*(5.78+.42*math.sqrt(2)*i-(t[1]-first[1]))
             self.trace(n,B,.18,q,elbow(q,(turn,height),True),(turn,height),
@@ -604,16 +604,21 @@ class Spines:
             t = self.pad(ref,1)
             self.trace(n,B,.24,u(pin),elbow(u(pin),t),t)
         self.trace('BOOT0',B,.18,u(44),self.via('BOOT0',a(-2.93,-.75)))
-        self.trace('BOOT0',F,.18,a(-2.93,-.75),self.pad('R_BOOT',1))
+        if not self.spec.get('bottom_smt'):
+            self.trace('BOOT0',F,.18,a(-2.93,-.75),self.pad('R_BOOT',1))
         self.trace('SWCLK',B,.18,u(37),a(-5.45,2.75),self.via('SWCLK',a(-5.50,2.8)))
         self.trace('SWDIO',B,.18,u(34),a(-1.75,2.35),self.via('SWDIO',a(-2.65,1.45)))
         for pin,x,y in [(47,-5.43,-2.25),(35,-2.25,5.44),(8,.20,-2.53)]:
             z = self.via('GND',a(x,y))
             self.trace('GND',B,.18,u(pin),elbow(u(pin),z),z)
+        exits = {}
         for pin,x,y in [(31,-.65,2.65),(30,.1,2.65),(29,.85,2.65)]:
             n = next(n for n,pt in self.pin.items() if pt==u(pin))
             z = self.via(n,a(x,y))
+            exits[n] = z
             self.trace(n,B,.18,u(pin),elbow(u(pin),z),z)
+        if self.spec.get('bottom_smt'):
+            return self.bottom_supplies(exits)
         # Cross the two low-current edge channels on the connector face.
         tap = self.via(POWER,a(6.7,10.05),.60)
         contact = self.via(POWER,(self.x+5.9,self.H+1.35),.60)
@@ -642,6 +647,47 @@ class Spines:
         self.trace('RGB_0',F,.18,land,(land[0]-.71,shelf),
                    (finish[0]+finish[1]-shelf,shelf),finish)
         self.trace('RGB_0',B,.18,finish,led)
+
+    def bottom_supplies(self, exits):
+        # Bond the reset capacitor to the neighbouring return. A strip of
+        # pour inside this pair alone would become an isolated island.
+        self.trace('GND', B, .20, self.pad('C_NRST', 2), self.pad('C_VDDA', 2))
+        cap = self.pad('C_RGB_BULK', 1)
+        sw = self.pad('U_RGB_POWER', 6)
+        tap = self.via(POWER, offset(cap, 0, 1.25), .60)
+        self.trace(POWER, B, .40, sw, elbow(sw, cap), cap, tap)
+        self.trace(POWER, F, .55, tap, (tap[0], self.bottom))
+
+        # Follow the ordered GPIO exits. 0.46 mm along the horizontals,
+        # (0.46 + 0.19) / sqrt(2) mm normal to the common diagonal.
+        lanes = [('RGB_ENABLE', 'R_RGB_ENABLE', -1),
+                 ('RGB_OUTPUT_ENABLE', 'R_RGB_OE', -1),
+                 ('RGB_DATA', 'R_RGB_INPUT', 1)]
+        for i, (net, resistor, direction) in enumerate(lanes):
+            src = exits[net]
+            end = self.pad(resistor, 1)
+            dst = self.via(net, offset(end, 0, direction))
+            self.trace(net, B, .18, dst, end)
+            x, y = self.at(4 + i * .19, 3.41 + i * .46)
+            h = self.y - 3.60 + i * .46
+            turn = (x + y - h, h)
+            self.trace(net, F, .18, src, elbow(src, (x, y), True), (x, y),
+                       turn, elbow(turn, dst), dst)
+
+        # Cross the last-row return on the back. On the front the lane
+        # runs between the data feeder and the MCU ground via.
+        start = self.pad('R_RGB_OUTPUT', 1)
+        led = self.pad('LED' + str(self.rows[-1][0]), 2)
+        finish = self.via('RGB_0', offset(led, -4.75))
+        land = self.via('RGB_0', self.at(-10.65, 4.67))
+        jump = self.via('RGB_0', self.at(-7.3, 4.67))
+        source = self.via('RGB_0', offset(start, 0, 1.03))
+        self.trace('RGB_0', B, .18, start, source)
+        turn = (self.x + 8.2, source[1])
+        self.trace('RGB_0', F, .18, source, turn, elbow(turn, jump, True), jump)
+        self.trace('RGB_0', B, .18, jump, land)
+        self.trace('RGB_0', F, .18, land, elbow(land, finish), finish)
+        self.trace('RGB_0', B, .18, finish, led)
 
     def supports(self,deadline):
         if self.inset:
@@ -714,6 +760,11 @@ def run(request):
         raise OSError('Failed to write the routed PCB')
     saved = p.LoadBoard(str(board))
     validate(saved,dict(board=str(board)))
+    if spines.spec.get('bottom_smt'):
+        front = sorted(f.GetReference() for f in saved.GetFootprints()
+                       if f.GetLayer() != B and not f.GetReference().startswith(('TP', 'STAB')))
+        if front:
+            raise SpineUnavailable(f'Unexpected components on the front: {front}')
     usb = verify_usb_pair(saved,max_length_nm=request['usb_max_length_nm'])
     return dict(copper_layers=saved.GetCopperLayerCount(),pad_gaps=pad_gaps(saved),
                 via_count=sum(isinstance(t,p.PCB_VIA) for t in saved.GetTracks()),

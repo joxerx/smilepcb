@@ -31,6 +31,9 @@ def build(layout, out, input_hashes, tools, args):
             if not getattr(args, 'auto_route', False):
                 raise
             cfg = compose(layout, inset_bay=True)
+    if getattr(args, 'bottom_smt', False):
+        from .single_side import prepare
+        prepare(cfg)
     inset = cfg.get('spine_plan', {}).get('inset', False)
     if inset:
         compiler = shutil.which('c++')

@@ -38,6 +38,11 @@ def match(targets, positions):
     return scores[-1][1]
 
 
+def bank_offset(index):
+    """Distance from the controller to a vertical column feeder, in mm."""
+    return 6.35 + .42 * index
+
+
 def span(width):
     # MX stabilizer offsets measured from the stem.
     return {3:19.05, 6.25:50.0}.get(width, 11.9 if width >= 2 else 0)

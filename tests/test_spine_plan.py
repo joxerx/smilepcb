@@ -141,3 +141,70 @@ def test_led_clearance_is_layer_and_span_specific():
     assert led_floor(limits, .5, 2, .1, front=True) == pytest.approx(14.125)
     assert led_floor(limits, 2, 3.95, .1) == pytest.approx(18.125)
     assert led_floor(limits, 6, 8, .1) == -float('inf')
+
+
+@pytest.mark.parametrize('name', ['ansi61', 'compact68'])
+def test_bottom_population_keeps_banks_and_footprints(name):
+    from smilepcb.stm32.spine_cells import compose
+    from smilepcb.stm32.single_side import prepare
+
+    cfg = compose(example(name))
+    original = deepcopy(cfg)
+    prepare(cfg)
+    assert cfg['layout'] == original['layout']
+    assert cfg['spine_plan'] == {**original['spine_plan'], 'bottom_smt': True}
+    for old, new in zip(original['parts'], cfg['parts'], strict=True):
+        if old['side'] == 'B.Cu' or old['ref'].startswith(('TP', '#', 'STAB')):
+            assert new == old
+        else:
+            assert new['side'] == 'B.Cu'
+            assert new == {**old, **{k: new[k] for k in ('side', 'pcb', 'rotation')}}
+    by_ref = {q['ref']: q for q in cfg['parts']}
+    assert cfg['rgb_routing']['driver_position_mm'] == pytest.approx([
+        a + b for a, b in zip(cfg['spine_plan']['center'], by_ref['R_RGB']['pcb'])
+    ])
+
+
+def test_bottom_population_rejects_obstructions_before_moving_parts():
+    from smilepcb.keyboard_routing.spine_plan import SpineUnavailable
+    from smilepcb.stm32.spine_cells import compose
+    from smilepcb.stm32.single_side import prepare
+
+    cfg = compose(example('ansi61'))
+    x, y = cfg['spine_plan']['center']
+    # Even a key outside the island can have a stabilizer inside it.
+    cfg['layout']['keys'][-1].update(center_mm=[x + 34, y], size_u=[2.25, 1])
+    previous = deepcopy(cfg)
+    with pytest.raises(SpineUnavailable, match='clearance'):
+        prepare(cfg)
+    assert cfg == previous
+
+
+def test_bottom_population_is_relative_to_the_bank_and_not_the_layout_name():
+    from smilepcb.stm32.spine_cells import compose
+    from smilepcb.stm32.single_side import placement
+
+    cfg = compose(example('ansi61'))
+    original, edge = placement(cfg)
+    cfg['layout']['name'] = 'custom'
+    cfg['layout']['size_mm'][0] += 12
+    for k in cfg['layout']['keys']:
+        k['center_mm'][0] += 12
+    cfg['spine_plan']['center'][0] += 12
+    assert placement(cfg) == (original, edge)
+    idx = max(b['index'] for b in cfg['spine_plan']['banks'] if b['side'] > 0)
+    cfg['spine_plan']['banks'].append(dict(index=idx + 1, side=1))
+    new, limit = placement(cfg)
+    assert new['U_RGB'][0] > original['U_RGB'][0]
+    assert limit > edge
+
+
+@pytest.mark.parametrize('mode', [
+    {'controller_source': 'board.kicad_pcb', 'auto_route': True},
+    {'spine_first': True, 'inset_frame': 'case.json'},
+])
+def test_bottom_smt_never_falls_back_to_dual_side(mode, tmp_path):
+    with pytest.raises(ValueError, match='Bottom assembly'):
+        generate_keyboard('keys.json', tools_file='tools.json', output=tmp_path / 'out',
+                          bottom_smt=True, **mode)
+    assert not (tmp_path / 'out').exists()
