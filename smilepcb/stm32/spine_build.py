@@ -1,4 +1,5 @@
 """Fresh build using the pin-bank planner and the standard qualification tools."""
+from copy import deepcopy
 import csv
 import shutil
 import subprocess
@@ -31,9 +32,48 @@ def build(layout, out, input_hashes, tools, args):
             if not getattr(args, 'auto_route', False):
                 raise
             cfg = compose(layout, inset_bay=True)
-    if getattr(args, 'bottom_smt', False):
+    def run(candidate):
+        return _build_candidate(candidate, out, input_hashes, tools, args, frame, started)
+
+    result, selection = _select_population(cfg, getattr(args, 'bottom_smt', None), out, run)
+    result['smt_selection'] = selection
+    (out/'result.json').write_text(json.dumps(result, indent=2)+'\n')
+    return result
+
+
+def _select_population(cfg, required, out, run):
+    """Try bottom SMT without mutating the original bank plan or its nets."""
+    if required is False:
+        reason = 'Two-sided assembly requested'
+    elif cfg['spine_plan'].get('inset'):
+        if required:
+            raise SpineUnavailable('Bottom SMT requires a regular controller bay')
+        reason = 'Inset controller uses both faces'
+    else:
         from .single_side import prepare
-        prepare(cfg)
+        candidate = deepcopy(cfg)
+        try:
+            prepare(candidate)
+            result = run(candidate)
+        except SpineUnavailable as error:
+            if required:
+                raise
+            reason = str(error)
+            # An unsuccessful native attempt owns only these products. Preserve
+            # the shared source snapshots, KiCad config and original input.
+            if (out/'finished').exists():
+                rejected = out/'rejected-bottom'
+                rejected.mkdir()
+                for name in ('finished', 'netlist.xml', 'routing.log', 'checks'):
+                    if (out/name).exists():
+                        (out/name).rename(rejected/name)
+                phase('layout')
+        else:
+            return result, dict(mode='bottom', reason='Bottom population passed validation')
+    return run(cfg), dict(mode='dual', reason=reason)
+
+
+def _build_candidate(cfg, out, input_hashes, tools, args, frame, started):
     inset = cfg.get('spine_plan', {}).get('inset', False)
     if inset:
         compiler = shutil.which('c++')
@@ -103,5 +143,4 @@ def build(layout, out, input_hashes, tools, args):
                   route_s=end_route-begin_route, checks_s=begin_firmware-end_route)
     if inset:
         result['placement'] = 'inset'
-    (out/'result.json').write_text(json.dumps(result,indent=2)+'\n')
     return result

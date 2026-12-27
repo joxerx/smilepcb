@@ -39,8 +39,11 @@ def main():
     controller.add_argument('--controller-source',type=Path)
     controller.add_argument('--spine-first',action='store_true',
                             help='Experimental paired matrix trunks with a built-in STM32 and switched RGB')
-    build.add_argument('--bottom-smt', action='store_true',
-                       help='Experimental single-side assembly with --spine-first and per-key RGB')
+    population = build.add_mutually_exclusive_group()
+    population.add_argument('--bottom-smt', action='store_true',
+                            help='Require bottom-only SMT with --spine-first instead of falling back')
+    population.add_argument('--dual-smt', action='store_true',
+                            help='Use the original two-sided STM32 population')
     build.add_argument('--inset-frame',type=Path,help='Mechanical cuts and socket centres relative to the first switch')
     build.add_argument('--auto-route', action='store_true',
                        help='Choose paired trunks or general routing from geometry. Requires --controller-source for fallback.')
@@ -130,7 +133,7 @@ def _dispatch(parser, args):
                 result = generate_keyboard(kle,config,args.tools,args.output,
                     controller_source=args.controller_source,
                     **({"check_handoff": handoff} if args.package else {}), **({'spine_first':True} if args.spine_first else {}),
-                    **({'bottom_smt': True} if args.bottom_smt else {}),
+                    **({'bottom_smt': args.bottom_smt} if args.bottom_smt or args.dual_smt else {}),
                     **({'inset_frame':args.inset_frame} if args.inset_frame else {}),
                     **({'auto_route':True} if args.auto_route else {}),process_profile=args.process_profile,
                     usb_max_length_nm=args.usb_max_length_nm,component_corridors=args.component_corridors,

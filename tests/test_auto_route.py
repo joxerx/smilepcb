@@ -96,11 +96,13 @@ def test_incompatible_inputs_go_directly_to_general(auto, case, monkeypatch):
 @pytest.mark.parametrize('case', ['drc','gap','native','erc','parity','tool','qmk'])
 def test_retry_isolated_and_limited_to_route_failures(auto, monkeypatch, case):
     model, calls, run, out = auto
-    monkeypatch.setattr(spine_build, 'compose', lambda layout: {'parts': []})
+    attempts = []
     for name in ('create_libraries','write_schematic','write_qmk','record_creation'):
         monkeypatch.setattr(spine_build, name, lambda *a, **kw: None)
     monkeypatch.setattr(spine_build, 'export_netlist', lambda *a: ({},{},{}))
     def worker(script, req, log, **kwargs):
+        spec = req['cfg']['spine_plan']
+        attempts.append((spec.get('bottom_smt', False), spec['banks']))
         log.write_text('diagnostic')
         if case == 'tool':
             raise RuntimeError('worker failed')
@@ -126,9 +128,12 @@ def test_retry_isolated_and_limited_to_route_failures(auto, monkeypatch, case):
         with pytest.raises((RuntimeError, ValueError), match='failed|not clean'):
             run()
         assert not calls and not (out/'result.json').exists()
+        assert len(attempts) == 1 and attempts[0][0]
         return
     selected = run()['route_selection']
     assert calls == [model] and selected['engine'] == 'general'
+    assert attempts == [(True, attempts[0][1]), (False, attempts[0][1])]
+    assert (out/'rejected-bottom'/'routing.log').read_text() == 'diagnostic'
     assert (out/selected['rejected_attempt']/'routing.log').read_text() == 'diagnostic'
     assert (out/'selection.json').is_file()
 

@@ -6,7 +6,7 @@ From the source root, with the site's checkout available as a sibling:
 
 ```sh
 python3 -m build --wheel
-python3 installer/bundle.py dist/smilepcb-2.3.0-py3-none-any.whl ../site/builder/kit
+python3 installer/bundle.py dist/smilepcb-2.4.0-py3-none-any.whl ../site/builder/kit
 (cd ../site && node --test tests/*.test.mjs)
 ```
 

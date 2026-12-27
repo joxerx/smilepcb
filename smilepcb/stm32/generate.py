@@ -233,6 +233,8 @@ def _execute(kle_file,config_file,tools_file,output,controller_source,args):
             result, selection = _choose_route(args, layout, out, input_hashes, tools, general)
             if any(digest(inputs/name)!=sha for name,sha in input_hashes.items()):
                 raise ValueError('Saved layout inputs changed during generation')
+            if selection['engine'] == 'general':
+                result['smt_selection'] = dict(mode='dual', reason=selection['reason'])
             result['route_selection'] = selection
             (out/'result.json').write_text(json.dumps(result, indent=2)+'\n')
             return result
@@ -242,7 +244,7 @@ def _execute(kle_file,config_file,tools_file,output,controller_source,args):
         raise
 
 
-def generate_keyboard(kle_file,config_file=None,tools_file=None,output=None,*,controller_source=None,spine_first=False,auto_route=False,rgb=False,inset_frame=None,check_handoff=None,bottom_smt=False,
+def generate_keyboard(kle_file,config_file=None,tools_file=None,output=None,*,controller_source=None,spine_first=False,auto_route=False,rgb=False,inset_frame=None,check_handoff=None,bottom_smt=None,
                       process_profile='fr4-2l-1oz-0p5-0p2',routing_quality=...,
                       completion_budget_s=3600,placement_attempts=8,placement_budget_s=220,coherent_via_banks=False,unified_controller_plan=False,component_corridors=False,usb_max_length_nm=...,matrix_style="standard",fast_finish=False,field_first=False,retain_field=False,trial_fill=False,search_lookahead=False):
     """Generate from KLE with an optional explicit keymap and require native/QMK proof."""
@@ -274,7 +276,9 @@ def generate_keyboard(kle_file,config_file=None,tools_file=None,output=None,*,co
         fast_finish = trial_fill = True
     if inset_frame and not (spine_first or auto_route):
         raise ValueError('A mechanical frame requires --spine-first or --auto-route')
-    if type(bottom_smt) is not bool or (bottom_smt and (not spine_first or inset_frame)):
+    if bottom_smt is not None and type(bottom_smt) is not bool:
+        raise ValueError('Invalid SMT population choice')
+    if bottom_smt and (not spine_first or inset_frame):
         raise ValueError('Bottom assembly requires --spine-first without a mechanical inset')
     args.bottom_smt = bottom_smt
     args.inset_frame = inset_frame
