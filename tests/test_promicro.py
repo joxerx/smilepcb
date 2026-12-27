@@ -164,3 +164,57 @@ def test_wing_matrix_without_coordinate_labels_keeps_each_half_row(columns,rows,
         for i,key in enumerate(layout["keys"]):
             row,col=divmod(i,columns)
             assert key["matrix"]==[row,columns-1-col if row<rows else col]
+
+
+def test_back_decoder_moves_with_its_bypass_and_keeps_the_scan_and_module():
+    both = design(GEOMETRY, rgb=True, bottom_smt=False)
+    back = design(GEOMETRY, rgb=True)
+    assert back['layout'] == both['layout']
+    assert back['spine_plan'] == both['spine_plan']
+    assert back['qmk'] == both['qmk']
+    parts = {q['ref']: q for q in back['parts']}
+    for old in both['parts']:
+        new = parts[old['ref']]
+        if old['ref'] in ('C_SCAN', 'U_SCAN'):
+            assert new['side'] == 'B.Cu' and old['side'] == 'F.Cu'
+            assert new['rotation'] == 180
+            assert new['pcb'][0] == old['pcb'][0]
+            assert old['pcb'][1]+new['pcb'][1] == 2*parts['U_SCAN']['pcb'][1]
+            assert new['nets'] == old['nets']
+        else:
+            assert new == old
+    assert parts['U_MCU']['side'] == 'F.Cu'
+    assert design(GEOMETRY, rgb=False) == design(GEOMETRY, rgb=False, bottom_smt=False)
+
+
+def test_back_decoder_retries_only_a_geometry_rejection(tmp_path):
+    from smilepcb.keyboard_routing.spine_plan import SpineUnavailable
+    from smilepcb.promicro.__main__ import _select_population
+    calls = []
+    def attempt(bottom):
+        calls.append(bottom)
+        if bottom:
+            (tmp_path/'project').mkdir()
+            (tmp_path/'selection.json').write_text('rejected')
+            raise SpineUnavailable('blocked')
+        assert not (tmp_path/'project').exists()
+        assert (tmp_path/'rejected-bottom'/'selection.json').read_text() == 'rejected'
+        return 'ok'
+    value, result = _select_population(tmp_path, True, attempt)
+    assert value == 'ok' and calls == [True, False]
+    assert result == {'mode': 'dual', 'reason': 'blocked'}
+    def crash(bottom):
+        assert bottom
+        raise RuntimeError('native failure')
+    with pytest.raises(RuntimeError, match='native failure'):
+        _select_population(tmp_path, True, crash)
+
+
+def test_decoder_retry_requires_a_clean_schematic_and_working_tools():
+    from smilepcb.promicro.__main__ import _can_retry
+    report = dict(erc={'exit_code': 0}, drc=dict(exit_code=5, schematic_parity=0,
+                  unconnected_items=1, severity={}), routing=dict(layers=2, fallback=False, pad_gaps={}))
+    assert _can_retry(report)
+    for field in (dict(exit_code=1), dict(schematic_parity=1)):
+        assert not _can_retry({**report, 'drc': {**report['drc'], **field}})
+    assert not _can_retry({**report, 'erc': {'exit_code': 5}})

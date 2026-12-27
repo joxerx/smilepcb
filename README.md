@@ -20,6 +20,11 @@ See [three builds checked independently in KiCad](#three-rgb-builds-from-kle).
 
 [![Explore the routing replay with both copper layers visible](docs/images/routing-replay.png)](https://joxerx.github.io/smilepcb/?play=1)
 
+**New in 2.4.0** · Compatible RGB layouts now try to put every machine-placed
+part on the back. The board still uses two copper layers. The builder keeps
+two-sided assembly where the parts or routes need it. Inspect the actual
+[assembly split](docs/manufacturing.md) before choosing a factory service.
+
 **New in 2.3.0** · [Open Builder](https://smile.limited/builder/) to edit your
 layout, choose a controller and configure RGB and QMK. Download a project ZIP
 and build it on an Apple Silicon Mac. Open the offline guide to review

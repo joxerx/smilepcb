@@ -93,3 +93,11 @@ paste apertures for the module. Check the actual module revision, bottom
 clearances, connector access, mounting and case geometry. No physical
 keyboard has been used to validate this profile. ERC and DRC do not
 establish USB operation, power integrity or mechanical fit.
+
+## Assembly side
+
+RGB builds first place the 74HC138 decoder and its 100 nF capacitor on the
+back, keeping the position and scan addresses of the module. A routing
+conflict can restore the original top decoder. Use `--dual-smt` to request
+that placement explicitly. The module itself is always hand-soldered on
+the front. Direct scanning without RGB is unchanged.

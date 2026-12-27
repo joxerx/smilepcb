@@ -2,6 +2,21 @@
 
 Changes are recorded here and on the GitHub Releases page.
 
+## 2.4.0 (2026-12-27)
+
+- Prefer bottom-only automated assembly for supported RGB designs while
+  retaining both copper layers. Check the actual population in the order
+  guide and the placement file before asking for a quote.
+- Place the STM32 support and RGB parts beside the ordered column bundle
+  where space permits. If the bay or local route fails, retry the original
+  population with the same pin assignment and matrix bank plan.
+- On experimental Pro Micro RP2040 RGB carriers, move the scan decoder
+  and its bypass capacitor together. The module still mounts on the front
+  by hand. Keep the original decoder side when required.
+- Pass `--dual-smt` for the previous placement. With `build --spine-first`,
+  use `--bottom-smt` to require bottom-only SMT. Electrical checks, QMK
+  compilation and the independent refill check remain required for export.
+
 ## 2.3.0 (2026-12-27)
 
 - Open [Builder](https://smile.limited/builder/) to import KLE, adjust keys

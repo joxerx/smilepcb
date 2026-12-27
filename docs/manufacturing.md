@@ -182,3 +182,13 @@ See `Case/Mount.svg` for the cable path and `Case/Preview.svg` for the cuts.
 
 Verification covers the exported files. It does not cover physical fit,
 solderability, EMC, USB compliance, current draw or first power-up.
+
+## Check the assembly side
+
+Use the placement counts in `Order/Guide.html` and the Layer column in
+`Manufacturing/CPL.csv` for the specific build. Bottom-only SMT means the
+machine places parts only on the back. Order **two copper layers** in all
+cases. Keep every part in `Manual.csv` separate, including the sockets and
+the optional Pro Micro module. Check component orientation in the supplier's
+placement preview, particularly for bottom-side parts. An empty front paste
+plot is expected when the front SMT count is zero.

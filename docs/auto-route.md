@@ -26,6 +26,21 @@ The general engine keeps the imported core's local capacitors. When the
 bank reservation is active, support parts use supply pin positions to
 guide placement while preserving the escape paths.
 
+### Assembly side
+
+Regular STM32 RGB boards try a bottom-only SMT placement first. The planner
+reserves the right column bank, switch sockets and stabilizers before placing
+the buffer and load switch. If clearance or routing fails, it retries the
+original population on the same matrix plan. An inset or general design uses
+its existing component layout. A failed tool, ERC, parity check or firmware
+build stops the process.
+
+Read `smt_selection` in `result.json` for the selected placement and reason.
+For an exported build, `Order/manifest.json` records the actual SMT count on
+each side under `assembly.sides`. Top test pads do not need solder paste.
+Use `--dual-smt` to select the original placement. To require a bottom-only
+result, use `--spine-first --bottom-smt` with an RGB configuration.
+
 For a compatible RGB layout, replace `--auto-route --controller-source "$DONOR"`
 with `--spine-first` to require the built-in circuit. This mode stops if it
 cannot route the board. It does not require the external controller source.

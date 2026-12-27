@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 from ..build_progress import phase, reporting
+from ..keyboard_routing.spine_plan import SpineUnavailable
 import subprocess
 import time
 
@@ -13,14 +14,14 @@ def dump(path,data):
     path.write_text(json.dumps(data,indent=2)+'\n')
 
 
-def prepare(kle,out,codes=None,*,rgb=True,physical_rows=False,source=None,name=None):
+def prepare(kle,out,codes=None,*,rgb=True,physical_rows=False,source=None,name=None,bottom_smt=True):
     from .. import lab_tools
     from ..keyboard_build import write_schematic
     from ..keyboard_libraries import create_libraries
     from ..keyboard_process import project_settings, COMPACT_VIAS
     from . import profile,firmware
     text = source if source is not None else kle.read_bytes().decode('utf-8')
-    cfg = profile.design(text,codes,rgb=rgb,physical_rows=physical_rows)
+    cfg = profile.design(text,codes,rgb=rgb,physical_rows=physical_rows,bottom_smt=bottom_smt)
     if name is not None:
         cfg['layout']['name']=name
     if all(k['keycode']=='KC_NO' for k in cfg['layout']['keys']):
@@ -72,7 +73,73 @@ def arguments(parser):
     parser.add_argument('--keycodes',type=Path,help='JSON array of KC_ codes in KLE order')
     parser.add_argument('--physical-rows',action='store_true',
                         help='Reassign displaced outer keys to their physical rows on tilted banks. Changes scan coordinates.')
+    parser.add_argument('--dual-smt', action='store_true', help='Keep the RGB scan decoder on top')
     parser.add_argument('--rgb',action='store_true',help='Use a 74HC138 decoder and switched per-key RGB')
+
+
+def _can_retry(result):
+    # Never cover up a failed ERC, a netlist mismatch, or a tool error.
+    check, route = result['drc'], result['routing']
+    return (not any(result['erc'].values()) and not check['schematic_parity']
+            and check['exit_code'] in (0, 5) and route['layers'] == 2
+            and not route['fallback']
+            and bool(route['pad_gaps'] or check['unconnected_items'] or check['severity']))
+
+
+def _select_population(out, prefer, attempt):
+    if prefer:
+        try:
+            return attempt(True), dict(mode='bottom', reason='Decoder and bypass on back')
+        except SpineUnavailable as error:
+            rejected = out/'rejected-bottom'
+            rejected.mkdir()
+            for entry in ('project', 'netlist.xml', 'create.json', 'channel-solver',
+                          'selection.json', 'rejection.json', 'checks'):
+                path = out/entry
+                if path.exists():
+                    path.rename(rejected/entry)
+            return attempt(False), dict(mode='dual', reason=str(error))
+    return attempt(False), dict(mode='original', reason='No decoder or dual requested')
+
+
+def _route(args, out, source, name, codes, rgb, bottom):
+    from .. import lab_tools
+    phase('layout')
+    project=prepare(args.kle,out,codes,rgb=rgb,physical_rows=args.physical_rows,source=source,name=name,bottom_smt=bottom)
+    placed=time.monotonic()
+    phase('route', 'Placed components. Routing with the two-layer spine engine.')
+    env=lab_tools.environment()
+    # Keep host binary extensions out of the KiCad interpreter.
+    native=out/'native-python'/'smilepcb'
+    env['PYTHONPATH']=str(out/'native-python')
+    command=[lab_tools.KICAD_PYTHON,'-m','smilepcb.promicro.spine_native',str(project)]
+    native.symlink_to(Path(__file__).resolve().parents[1],target_is_directory=True)
+    try:
+        subprocess.run(command,env=env,check=True,timeout=210,cwd=out)
+    finally:
+        native.unlink()
+    routed=time.monotonic()
+    routing=json.loads((out/'selection.json').read_text())
+    if 'unavailable' in routing:
+        raise SpineUnavailable(routing['unavailable'])
+    from ..check_handoff import CheckHandoff
+    # An order must pass both the as-saved and the freshly refilled DRC.
+    # Standalone carrier builds keep their original refill check.
+    handoff=CheckHandoff() if args.package else None
+    phase('checks', 'Checking saved KiCad files.')
+    result=lab_tools.rule_checks(project,out/'checks','keyboard',timeout_s=210,
+                                refill=not args.package,handoff=handoff)
+    checked=time.monotonic()
+    result['routing']=routing
+    if (routing['pad_gaps'] or routing['layers']!=2 or routing['fallback']
+            or any(result[k]['exit_code'] or result[k]['severity'] or result[k]['unconnected_items']
+                   or result[k]['schematic_parity'] for k in ('erc','drc'))):
+        if bottom and _can_retry(result):
+            dump(out/'rejection.json', result)
+            raise SpineUnavailable('Decoder channel did not pass connectivity or DRC')
+        dump(out/'result.json',result)
+        raise ValueError('Board checks failed. Inspect result.json and checks/ before continuing.')
+    return result, project, placed, routed, checked, handoff
 
 
 def build(args):
@@ -98,38 +165,15 @@ def build(args):
             raise ValueError('Provide a JSON array with one KC_ code per key')
     out.mkdir(parents=True,exist_ok=False)
     configure_kicad(tools,out)
-    from .. import lab_tools
     from ..keyboard_firmware import compile_qmk
-    phase('layout')
-    project=prepare(args.kle,out,codes,rgb=rgb,physical_rows=args.physical_rows,source=source,name=name)
-    placed=time.monotonic()
-    phase('route', 'Placed components. Routing with the two-layer spine engine.')
-    env=lab_tools.environment()
-    # Keep host binary extensions out of the KiCad interpreter.
-    native=out/'native-python'/'smilepcb'
-    env['PYTHONPATH']=str(out/'native-python')
-    command=[lab_tools.KICAD_PYTHON,'-m','smilepcb.promicro.spine_native',str(project)]
-    native.symlink_to(Path(__file__).resolve().parents[1],target_is_directory=True)
-    try:
-        subprocess.run(command,env=env,check=True,timeout=210,cwd=out)
-    finally:
-        native.unlink()
-    routed=time.monotonic()
-    from ..check_handoff import CheckHandoff
-    # An order must pass both the as-saved and the freshly refilled DRC.
-    # Standalone carrier builds keep their original refill check.
-    handoff=CheckHandoff() if args.package else None
-    phase('checks', 'Checking saved KiCad files.')
-    result=lab_tools.rule_checks(project,out/'checks','keyboard',timeout_s=210,
-                                refill=not args.package,handoff=handoff)
-    checked=time.monotonic()
-    routing=json.loads((out/'selection.json').read_text())
-    result['routing']=routing
-    if (routing['pad_gaps'] or routing['layers']!=2 or routing['fallback']
-            or any(result[k]['exit_code'] or result[k]['severity'] or result[k]['unconnected_items']
-                   or result[k]['schematic_parity'] for k in ('erc','drc'))):
-        dump(out/'result.json',result)
-        raise ValueError('Board checks failed. Inspect result.json and checks/ before continuing.')
+    if source is None:
+        source = args.kle.read_text(encoding='utf-8')
+    def attempt(bottom):
+        return _route(args, out, source, name, codes, rgb, bottom)
+    prefer = rgb and not getattr(args, 'dual_smt', False)
+    outcome, selection = _select_population(out, prefer, attempt)
+    result, project, placed, routed, checked, handoff = outcome
+    result['smt_selection'] = selection
     phase('qmk', 'Building QMK for RP2040.')
     from ..keyboard_firmware import file_hashes
     fw=compile_qmk(project,out/'firmware',tools)

@@ -144,7 +144,7 @@ def matrix(layout, *, physical_rows=False):
     layout['gpio'] = dict(rows=pins,cols=['Y'+str(i) for i in range(cols)],address=ADDR,**LED_IO)
 
 
-def design(text, codes=None, *, rgb=True, physical_rows=False):
+def design(text, codes=None, *, rgb=True, physical_rows=False, bottom_smt=True):
     layout,_ = resolve_layout(text, matrix_style='ordered', rgb=rgb)
     layout['profile'] = PROFILE
     origin = placement(layout)
@@ -202,6 +202,15 @@ def design(text, codes=None, *, rgb=True, physical_rows=False):
         for n,net in enumerate(('VRAW_USB','GND','+3V3'),1):
             add('#FLG'+str(n),'power:PWR_FLAG','',{'1':net},(0,0))
         add_rgb_control(add)
+        # Keep each decoder pin on the same side of the collector in X.
+        # Flipping to B.Cu reverses X. A half turn restores it and reflects
+        # the bypass capacitor along with its supply pin across the centre.
+        if bottom_smt:
+            center = next(q['pcb'][1] for q in parts if q['ref'] == 'U_SCAN')
+            for item in parts:
+                if item['ref'] in ('U_SCAN', 'C_SCAN'):
+                    x, y = item['pcb']
+                    item.update(pcb=[x, 2*center - y], rotation=180, side='B.Cu')
         block = SUPPORT
         for item in parts:
             if item['ref'] in block:

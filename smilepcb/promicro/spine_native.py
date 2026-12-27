@@ -118,4 +118,10 @@ def run(project,place_only=False):
 
 
 if __name__ == '__main__':
-    run(Path(sys.argv[1]),'--place-only' in sys.argv[2:])
+    target = Path(sys.argv[1])
+    try:
+        run(target, '--place-only' in sys.argv[2:])
+    except SpineUnavailable as error:
+        # Report only genuine geometry rejections to the parent. A crash or
+        # timeout still propagates through the process return code.
+        (target.parent/'selection.json').write_text(json.dumps({'unavailable': str(error)}))
